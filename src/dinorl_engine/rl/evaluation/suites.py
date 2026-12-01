@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from sb3_contrib import MaskablePPO
@@ -117,9 +117,12 @@ def _evaluate(
     games_by_opponent: Mapping[str, tuple[EvaluationGameSpec, ...]],
     deterministic: bool,
     diagnostic_directory: Path | None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, object]:
     opponent_reports: dict[str, object] = {}
     diagnostics: list[dict[str, object]] = []
+    total = sum(len(games) for games in games_by_opponent.values())
+    completed = 0
     for opponent_id, games in games_by_opponent.items():
         outcomes = {"wins": 0, "draws": 0, "losses": 0}
         results: list[EvaluationGameResult] = []
@@ -132,6 +135,9 @@ def _evaluate(
             outcomes["wins"] += result.outcomes.wins
             outcomes["draws"] += result.outcomes.draws
             outcomes["losses"] += result.outcomes.losses
+            completed += 1
+            if progress is not None:
+                progress(completed, total)
             if (
                 diagnostic_directory is not None
                 and result.outcomes.losses
@@ -180,6 +186,7 @@ def evaluate_deterministic(
     seed: int,
     diagnostic_directory: Path | None = None,
     random_confrontations: int = RANDOM_DETERMINISTIC_CONFRONTATIONS,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, object]:
     """Evaluate four fixed games per primary bot and 200 paired random-legal confrontations."""
 
@@ -198,6 +205,7 @@ def evaluate_deterministic(
         games_by_opponent=games,
         deterministic=True,
         diagnostic_directory=diagnostic_directory,
+        progress=progress,
     )
 
 
@@ -207,6 +215,7 @@ def evaluate_publication(
     seed: int,
     diagnostic_directory: Path | None = None,
     confrontations: int = PUBLICATION_CONFRONTATIONS,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, object]:
     """Evaluate sampled temperature-1 inference on paired confrontations for every opponent."""
 
@@ -220,4 +229,5 @@ def evaluate_publication(
         games_by_opponent=games,
         deterministic=False,
         diagnostic_directory=diagnostic_directory,
+        progress=progress,
     )

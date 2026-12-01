@@ -1,0 +1,322 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dinorl.dev/v1/rl/player-publication-evaluation-v2.schema.json",
+  "title": "DinoRL individual player publication evaluation v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "run_id",
+    "unit",
+    "owner",
+    "checkpoint_sha256",
+    "config_sha256",
+    "evaluation_seed",
+    "candidate",
+    "stochastic",
+    "stochastic_extension",
+    "gate",
+    "runtime_provenance",
+    "runtime_provenance_sha256",
+    "lineage_verified"
+  ],
+  "properties": {
+    "format": {
+      "const": "player-publication-evaluation-v2"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^run-[0-9a-f]{32}$"
+    },
+    "unit": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "checkpoint_sha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "config_sha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "evaluation_seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "candidate": {
+      "$ref": "#/$defs/candidate"
+    },
+    "stochastic": {
+      "$ref": "#/$defs/suite"
+    },
+    "stochastic_extension": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/suite"
+        }
+      ]
+    },
+    "gate": {
+      "$ref": "#/$defs/final_gate"
+    },
+    "runtime_provenance": {
+      "type": "object",
+      "required": [
+        "format",
+        "python",
+        "packages",
+        "files"
+      ],
+      "properties": {
+        "format": {
+          "const": "player-runtime-provenance-v1"
+        },
+        "python": {
+          "type": "string",
+          "minLength": 1
+        },
+        "packages": {
+          "type": "object"
+        },
+        "files": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "runtime_provenance_sha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "lineage_verified": {
+      "const": true
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "scores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "random-legal-v1",
+        "aggressive-v1",
+        "prudent-v1",
+        "opportunist-v1"
+      ],
+      "properties": {
+        "random-legal-v1": {
+          "$ref": "#/$defs/score"
+        },
+        "aggressive-v1": {
+          "$ref": "#/$defs/score"
+        },
+        "prudent-v1": {
+          "$ref": "#/$defs/score"
+        },
+        "opportunist-v1": {
+          "$ref": "#/$defs/score"
+        }
+      }
+    },
+    "score": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "opponent": {
+      "type": "object",
+      "required": [
+        "wins",
+        "draws",
+        "losses",
+        "games",
+        "score"
+      ],
+      "properties": {
+        "wins": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "draws": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "losses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "games": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "score": {
+          "$ref": "#/$defs/score"
+        }
+      }
+    },
+    "suite": {
+      "type": "object",
+      "required": [
+        "suite",
+        "games",
+        "scores",
+        "opponents"
+      ],
+      "properties": {
+        "suite": {
+          "enum": [
+            "deterministic",
+            "publication"
+          ]
+        },
+        "games": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scores": {
+          "$ref": "#/$defs/scores"
+        },
+        "opponents": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "random-legal-v1",
+            "aggressive-v1",
+            "prudent-v1",
+            "opportunist-v1"
+          ],
+          "properties": {
+            "random-legal-v1": {
+              "$ref": "#/$defs/opponent"
+            },
+            "aggressive-v1": {
+              "$ref": "#/$defs/opponent"
+            },
+            "prudent-v1": {
+              "$ref": "#/$defs/opponent"
+            },
+            "opportunist-v1": {
+              "$ref": "#/$defs/opponent"
+            }
+          }
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "base",
+        "reserved",
+        "current_unit",
+        "previous_unit",
+        "previous_checkpoint_sha256",
+        "checkpoint_sha256",
+        "previous_scores",
+        "current_scores",
+        "previous_report",
+        "current_report",
+        "gate"
+      ],
+      "properties": {
+        "status": {
+          "const": "candidate"
+        },
+        "base": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reserved": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "current_unit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "previous_unit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "previous_checkpoint_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "checkpoint_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "previous_scores": {
+          "$ref": "#/$defs/scores"
+        },
+        "current_scores": {
+          "$ref": "#/$defs/scores"
+        },
+        "previous_report": {
+          "$ref": "#/$defs/suite"
+        },
+        "current_report": {
+          "$ref": "#/$defs/suite"
+        },
+        "gate": {
+          "type": "object"
+        }
+      }
+    },
+    "final_gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "deterministic",
+        "stochastic",
+        "extension",
+        "status",
+        "failed_criteria"
+      ],
+      "properties": {
+        "format": {
+          "const": "player-publication-gate-v1"
+        },
+        "deterministic": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object"
+          }
+        },
+        "stochastic": {
+          "type": "object"
+        },
+        "extension": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "eligible",
+            "not_eligible"
+          ]
+        },
+        "failed_criteria": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

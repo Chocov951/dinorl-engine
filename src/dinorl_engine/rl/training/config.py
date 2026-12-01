@@ -85,7 +85,7 @@ class PPOConfig:
             raise ConfigError("gae_lambda must be in [0, 1]")
         if not 0 < clip_range <= 1:
             raise ConfigError("clip_range must be in (0, 1]")
-        if isinstance(self.batch_size, bool) or self.batch_size not in _BATCH_SIZES:
+        if type(self.batch_size) is not int or self.batch_size not in _BATCH_SIZES:
             raise ConfigError("batch_size must divide 2048 and be an allowed V1 batch size")
         object.__setattr__(self, "learning_rate", learning_rate)
         object.__setattr__(self, "gamma", gamma)

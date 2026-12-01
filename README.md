@@ -89,6 +89,62 @@ associés sont dans [`fixtures/rl/contracts/`](fixtures/rl/contracts/). Tous les
 objets interdisent les propriétés inconnues et sont hashés à partir d'un JSON
 UTF-8 compact, trié et sans valeurs non finies.
 
+## Interface autonome locale
+
+Depuis la racine du dépôt, après installation :
+
+```powershell
+.\.venv\Scripts\python.exe -m dinorl_engine.standalone
+```
+
+Ouvrir `http://127.0.0.1:5000/`. Choisir deux bots scriptés et une seed,
+puis lancer le combat et utiliser le lecteur. L'historique local conserve les
+combats dans la base SQLite `src/instance/matches.sqlite3`.
+Cette commande lance le mode local sans authentification et écoute uniquement sur
+la machine. Le mode bêta avec comptes et protections utilise une configuration
+distincte ; voir `deploy/STANDALONE-BETA.md`.
+
+L'entraînement joueur reste expérimental et désactivé par défaut. Pour préparer
+le parcours local uniquement, démarrer l'application et le worker dans deux
+consoles depuis la racine du dépôt :
+
+```powershell
+.\.venv\Scripts\python.exe -m dinorl_engine.standalone --training-config configs\rl\s6.yaml --training-scheduler src\instance\rl-scheduler.sqlite3 --training-root src\instance\rl-runs
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m dinorl_engine.standalone.training_worker --database src\instance\matches.sqlite3 --scheduler src\instance\rl-scheduler.sqlite3 --root src\instance\rl-runs --config configs\rl\s6.yaml
+```
+
+Le worker traite réellement toutes les demandes en attente des bases indiquées,
+y compris les entraînements et les évaluations. Vérifier ces files avant de le
+démarrer. Il peut être interrompu et relancé avec les mêmes chemins. Les diagnostics
+déterministes ne valident pas seuls la publication : une évaluation stochastique
+distincte doit être demandée sur un checkpoint ayant réussi les deux diagnostics
+requis, puis la publication doit être demandée explicitement. La publication et
+l'essai privé d'un snapshot ont été vérifiés avec des évaluations simulées et
+doivent encore être exercés avec des résultats réels. Les matchs privés sont mis en file et
+joués par le worker : depuis les checkpoints, choisir un adversaire puis « Tester
+ce checkpoint » ; actualiser les matchs privés pour consulter le replay. Ce test
+diagnostique joue l'agent en A et premier, sans remplacer un aller-retour officiel.
+Après publication, « Lancer un aller-retour » demande au worker une confrontation
+officielle contre l'un des trois bots : deux manches avec initiative inversée,
+score sur deux points et un replay par manche. Les deux manches et leur score
+ne sont enregistrés qu'ensemble. Ce parcours a été testé localement avec des
+résultats simulés ; il reste à vérifier avec un snapshot réellement éligible.
+Ces tests locaux ne constituent pas une mesure de capacité serveur ni une
+autorisation d'ouverture de la bêta partagée.
+
+La rétention des replays est de sept jours par défaut ; elle ne s'exécute pas
+automatiquement. Pour inspecter un lot avant toute purge :
+
+```powershell
+.\.venv\Scripts\python.exe -m dinorl_engine.standalone.retention --database src\instance\matches.sqlite3 --dry-run --batch-size 100
+```
+
+Retirer `--dry-run` pour purger le lot sélectionné. Les résumés, hashes et
+tailles restent conservés ; répéter la commande pour les lots suivants.
+
 ## Prérequis
 
 - CPython 3.12 ;

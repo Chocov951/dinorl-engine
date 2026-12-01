@@ -439,12 +439,17 @@ class AtomicPPOUnitRunner:
         sequence: int,
         crash_at: CrashPoint | None = None,
         callback: BaseCallback | None = None,
+        pre_commit: Callable[[], None] | None = None,
+        recovery_provenance: Mapping[str, object] | None = None,
+        recovery_settings: Mapping[str, object] | None = None,
     ) -> AtomicPPOUnitResult:
         """Train one unit, atomically validate it, then debit its reserved budget once."""
 
         training_started = time.perf_counter()
         result = train_one_unit(self._model, self._environment, callback=callback)
         training_seconds = time.perf_counter() - training_started
+        if pre_commit is not None:
+            pre_commit()
         state = {
             "format": "dinorl-ppo-unit-recovery-v1",
             "run_id": self._run_id,
@@ -459,6 +464,10 @@ class AtomicPPOUnitRunner:
         }
         if self._recovery_metadata is not None:
             state["metadata"] = self._recovery_metadata
+        if recovery_provenance is not None:
+            state["runtime_provenance"] = dict(recovery_provenance)
+        if recovery_settings is not None:
+            state["player_training_config"] = dict(recovery_settings)
         checkpoint_started = time.perf_counter()
         recovery = self._store.commit_json_state(
             unit_id=unit_id,
@@ -491,6 +500,7 @@ class AtomicPPOUnitRunner:
         ledger: UnitLedger,
         environment_factory: Callable[[VectorEnvironmentConfig], VecEnv] | None = None,
         recovery_metadata: Mapping[str, object] | None = None,
+        reconcile_debit: bool = True,
     ) -> tuple[AtomicPPOUnitRunner, PPOUnitMetrics, RecoveryRecord]:
         """Recreate the PPO/vector pair and reconcile a renamed-but-undebited unit."""
 
@@ -529,11 +539,12 @@ class AtomicPPOUnitRunner:
             ledger=ledger,
             recovery_metadata=recovery_metadata,
         )
-        ledger.debit_validated_unit(
-            run_id=run_id,
-            unit_id=record.unit_id,
-            idempotency_key=f"{run_id}-debit-{record.unit_id}",
-        )
+        if reconcile_debit:
+            ledger.debit_validated_unit(
+                run_id=run_id,
+                unit_id=record.unit_id,
+                idempotency_key=f"{run_id}-debit-{record.unit_id}",
+            )
         return runner, _metrics_from_mapping(state.get("metrics")), record
 
     @property

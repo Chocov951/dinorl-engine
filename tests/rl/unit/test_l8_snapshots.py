@@ -29,6 +29,29 @@ def _schema(name: str) -> Draft202012Validator:
     )
 
 
+def test_player_snapshot_manifest_records_parent_checkpoint_and_hash() -> None:
+    from dinorl_engine.rl.artifacts.snapshots import _manifest
+
+    parent = "run-" + "a" * 32 + "-unit-5"
+    manifest = _manifest(
+        snapshot_id="snapshot-test",
+        owner_id="alice",
+        source_checkpoint_id="run-child-unit-10",
+        evaluation_id="evaluation-test",
+        created_at="2026-01-01T00:00:00Z",
+        weights_hash="a" * 64,
+        evaluation_hash="b" * 64,
+        checkpoint_lineage={"parent_checkpoint_id": parent, "parent_checkpoint_sha256": "c" * 64},
+    )
+    assert manifest["source_parent_checkpoint_id"] == parent
+    assert manifest["source_parent_checkpoint_sha256"] == "c" * 64
+    assert list(_schema("snapshot-manifest-v2.schema.json").iter_errors(manifest)) == []
+    invalid = dict(manifest, source_parent_checkpoint_sha256=None)
+    assert list(_schema("snapshot-manifest-v2.schema.json").iter_errors(invalid))
+    invalid = dict(manifest, source_parent_checkpoint_id=None)
+    assert list(_schema("snapshot-manifest-v2.schema.json").iter_errors(invalid))
+
+
 def _scores(*, random: float = 0.95, scripted: float = 0.70) -> dict[str, float]:
     return {
         "random-legal-v1": random,

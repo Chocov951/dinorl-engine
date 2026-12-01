@@ -19,6 +19,7 @@ from dinorl_engine.rl.policies.local_mlp_v2 import (
     LocalMLPV2Architecture,
     local_mlp_v2_specification,
 )
+from dinorl_engine.rl.training.config import PPOConfig
 
 __all__ = [
     "PPO_BATCH_SIZE",
@@ -67,9 +68,13 @@ def create_maskable_ppo(
     seed: int,
     n_steps: int = ROLLOUT_TRANSITIONS,
     architecture: TrainablePolicyArchitecture = PolicyArchitecture.MLP,
+    ppo: PPOConfig | None = None,
 ) -> MaskablePPO:
     """Build one fixed CPU-only PPO candidate selected by server benchmark code."""
 
+    settings = PPOConfig() if ppo is None else ppo
+    if not isinstance(settings, PPOConfig):
+        raise TypeError("ppo must be a validated PPOConfig")
     torch.set_num_threads(_TORCH_THREADS)
     specification = (
         architecture_specification(architecture)
@@ -79,14 +84,14 @@ def create_maskable_ppo(
     return MaskablePPO(
         MaskableMultiInputActorCriticPolicy,
         env,
-        learning_rate=3e-4,
+        learning_rate=settings.learning_rate,
         n_steps=n_steps,
-        batch_size=PPO_BATCH_SIZE,
+        batch_size=settings.batch_size,
         n_epochs=PPO_EPOCHS,
-        gamma=0.99,
-        gae_lambda=0.95,
-        clip_range=0.20,
-        ent_coef=0.01,
+        gamma=settings.gamma,
+        gae_lambda=settings.gae_lambda,
+        clip_range=settings.clip_range,
+        ent_coef=settings.entropy_coef,
         vf_coef=0.50,
         max_grad_norm=0.50,
         normalize_advantage=True,

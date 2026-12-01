@@ -17,3 +17,4 @@ artifacts/rl/starter-zero-v1/*
 !artifacts/rl/starter-zero-v1/manifest.json
 !artifacts/rl/starter-zero-v1/sha256sums.txt
 benchmarks/server/*
+src/instance/

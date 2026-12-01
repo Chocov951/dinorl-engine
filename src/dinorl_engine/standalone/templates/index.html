@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Duel de raptors</title><link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head>
+<body><main>
+<h1>Duel de raptors</h1>{% if beta %}<p>Connecté : {{ username }} <button id="logout" type="button">Se déconnecter</button></p>{% endif %}<p>Choisissez deux adversaires pour regarder leur combat.</p>
+<details><summary>Règles rapides</summary>
+<p>Les agents jouent automatiquement à tour de rôle. Gagnez en mettant l’adversaire K.-O. ou en obtenant 3 points de carcasse. Sans gagnant après 30 manches, la partie est nulle.</p>
+<p>Les raptors se déplacent horizontalement ou verticalement. À chaque tour, ils peuvent accomplir une action principale : mordre, bousculer, se nourrir ou se reposer. Se nourrir donne un point au tour suivant si l’adversaire ne l’interrompt pas. Le repos restaure l’endurance au tour suivant.</p>
+<p>Sur la grille, A et B désignent les raptors, ■ les murs, ≈ la boue et ◈ les carcasses. Les cartes indiquent la vie, l’endurance, les points de mouvement et les points de carcasse.</p>
+</details>
+<section><h2>Mes agents</h2><form id="agent-form"><label>Nom de l’agent <input name="name" maxlength="60" required></label><button>Créer un agent</button></form><p>Les agents créés partent du starter commun non entraîné.</p><ul id="agents"></ul>{% if training_enabled %}
+<details><summary>Comprendre l’entraînement</summary>
+<p>Une unité correspond à 2 048 transitions d’apprentissage. Le budget réserve les unités demandées ; seules les unités validées sont facturées. Les diagnostics sont effectués au départ, toutes les cinq unités et à la fin.</p>
+<p>La récompense indique ce que l’agent cherche à favoriser : choisissez les valeurs proposées ou modifiez le programme. La seed fixe le point de départ aléatoire de l’entraînement. Vous pourrez tester un checkpoint en privé ou continuer depuis celui-ci.</p>
+<p>Un diagnostic réussi ne garantit pas la publication : celle-ci exige une évaluation supplémentaire et une demande explicite.</p>
+</details>
+<p id="training-budget" role="status">Chargement du budget d’entraînement…</p><form id="training-form">
+<label>Agent <select name="agent" id="training-agent" required></select></label>
+<label>Seed <input name="seed" type="number" min="0" max="4294967295" value="20" required></label>
+<label>Unités <input name="units" type="number" min="1" max="100" value="5" required></label>
+<label>Taux d’apprentissage <input name="learning_rate" type="number" min="0.00000001" max="0.1" step="any" value="0.0003" required></label>
+<label>Gamma <input name="gamma" type="number" min="0" max="1" step="any" value="0.99" required></label>
+<label>Coefficient d’entropie <input name="entropy_coef" type="number" min="0" max="1" step="any" value="0.01" required></label>
+<details><summary>Composer une récompense simple</summary>
+<p>Renseignez les valeurs, puis générez le programme. Le programme ci-dessous peut ensuite être modifié.</p>
+<label>Victoire <input name="guided_win" type="number" step="any" value="1"></label>
+<label>Défaite <input name="guided_loss" type="number" step="any" value="-1"></label>
+<label>Nul <input name="guided_draw" type="number" step="any" value="0"></label>
+<label>Point obtenu <input name="guided_self_points" type="number" step="any" value="0.1"></label>
+<label>Point adverse <input name="guided_opponent_points" type="number" step="any" value="-0.1"></label>
+<label>Dégât infligé <input name="guided_self_damage" type="number" step="any" value="0.05"></label>
+<label>Dégât reçu <input name="guided_opponent_damage" type="number" step="any" value="-0.05"></label>
+<button id="generate-reward" type="button">Générer le programme</button></details>
+<label>Programme de récompense <textarea name="reward_source" rows="10" required>{{ reference_reward }}</textarea></label>
+<details><summary>Paramètres avancés</summary>
+<label>GAE lambda <input name="gae_lambda" type="number" min="0" max="1" step="any" value="0.95" required></label>
+<label>Clip range <input name="clip_range" type="number" max="1" step="any" value="0.2" required></label>
+<label>Batch <select name="batch_size"><option>64</option><option>128</option><option selected>256</option><option>512</option><option>1024</option><option>2048</option></select></label>
+</details><button id="submit-training" type="submit">Lancer l’entraînement</button></form>
+<p>Le worker séparé doit être démarré. Un checkpoint visible peut être testé ou servir à continuer l’entraînement.</p><button id="refresh-training" type="button">Actualiser les entraînements</button><ul id="training-list"></ul><h3>Publications</h3><button id="refresh-snapshots" type="button">Actualiser les publications</button><ul id="snapshot-list"></ul><h3>Confrontations officielles contre les bots</h3><p>Deux manches : chaque adversaire joue une fois en premier. Une victoire rapporte un point, un nul un demi-point.</p><button id="refresh-official" type="button">Actualiser les confrontations</button><ul id="official-list"></ul><h3>Matchs privés</h3><button id="refresh-private" type="button">Actualiser les matchs privés</button><ul id="private-list"></ul>{% endif %}</section>
+{% if not training_enabled %}<p role="status">Entraînement indisponible : cette fonction n’est pas activée sur ce serveur ; contactez son administrateur.</p>{% endif %}
+<form id="match-form">
+<label>Raptor A <select name="a">{% for bot in controllers %}<option value="{{ bot }}">{{ bot }}</option>{% endfor %}</select></label>
+<label>Raptor B <select name="b">{% for bot in controllers %}<option value="{{ bot }}" {% if loop.index == 2 %}selected{% endif %}>{{ bot }}</option>{% endfor %}</select></label>
+<label>Seed (facultative) <input name="seed" type="number" min="0" max="2147483647" placeholder="Aléatoire"></label>
+<button>Lancer le combat</button></form>
+<p id="message" role="status" aria-live="polite"></p>
+<section><h2>Combats récents</h2><div id="history" aria-live="polite"></div></section>
+<section id="viewer" hidden><h2>Replay</h2><p id="result"></p><div class="layout"><div id="board" class="board" aria-label="Grille de combat"></div><div><div id="stats"></div><p id="event"></p></div></div>
+<div class="controls"><button id="start" type="button">Début</button><button id="previous" type="button">Précédent</button><button id="play" type="button">Lecture</button><button id="next" type="button">Suivant</button><button id="end" type="button">Fin</button><label>Vitesse <select id="speed"><option value="1600">0,5×</option><option value="800" selected>1×</option><option value="400">2×</option><option value="200">4×</option><option value="100">8×</option></select></label></div><p id="position"></p><ol id="log" tabindex="0" aria-label="Journal des événements"></ol></section>
+</main><script src="{{ url_for('static', filename='replay.js') }}" defer></script></body></html>

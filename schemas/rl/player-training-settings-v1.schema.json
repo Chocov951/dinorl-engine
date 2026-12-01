@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.dinorl.dev/v1/rl/player-training-settings-v1.schema.json",
+  "title": "Player training settings v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reward_source", "ppo"],
+  "properties": {
+    "reward_source": {"type": "string", "minLength": 1, "maxLength": 32768},
+    "ppo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["learning_rate", "gamma", "entropy_coef", "gae_lambda", "clip_range", "batch_size"],
+      "properties": {
+        "learning_rate": {"type": "number", "minimum": 0.00000001, "maximum": 0.1},
+        "gamma": {"type": "number", "minimum": 0, "maximum": 1},
+        "entropy_coef": {"type": "number", "minimum": 0, "maximum": 1},
+        "gae_lambda": {"type": "number", "minimum": 0, "maximum": 1},
+        "clip_range": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "batch_size": {"enum": [64, 128, 256, 512, 1024, 2048]}
+      }
+    }
+  }
+}

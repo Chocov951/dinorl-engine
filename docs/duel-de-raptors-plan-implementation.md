@@ -1078,6 +1078,21 @@ Après les 100 premiers replays, mesurer : moyenne, p50, p95, maximum et volume 
 
 ## 24. Interface MyBlog
 
+### Adaptation standalone — premier parcours local
+
+Le premier parcours est porté par une application autonome locale, indépendante
+des comptes et templates MyBlog : sélection de deux bots scriptés, simulation
+sur le moteur et lecture du replay v1. Les règles restent exclusivement dans
+le moteur ; le lecteur affiche les états enregistrés. L'application écoute
+uniquement sur `127.0.0.1` et ne constitue pas un déploiement public sécurisé.
+
+Les tickets WEB-020, WEB-022 et WEB-023 sont adaptés à ce parcours ; les
+permissions, quotas, persistance, replay purgé et parcours membre de WEB-021
+et WEB-024 restent à implémenter avant une mise à disposition publique. Le
+lecteur et le contrat JSON doivent rester séparables du serveur hôte, afin de
+pouvoir les intégrer ultérieurement dans MyBlog. L'intégration devra reprendre
+les contrôles CSRF, authentification et permissions de la section 24.2.
+
 ### 24.1 URLs
 
 | URL | Accès | Fonction |
@@ -1707,6 +1722,11 @@ Un lot ne commence que lorsque son gate d’entrée est satisfait.
 - **Acceptation :** politique public/membres/privé exacte ; résumé affiché après purge.
 
 **Gate L10 :** replay doré entièrement lisible sur ordinateur ; interface fonctionnelle sans animation.
+
+**Standalone : gate lecteur accepté par le propriétaire du projet le 18 novembre 2026.**
+Le replay doré, la navigation et la synchronisation du journal ont été contrôlés ;
+les points restants ont été validés personnellement par le propriétaire. Cette
+acceptation ne valide pas les permissions ni les autres exigences MyBlog.
 
 ### L11 — Rétention et robustesse
 

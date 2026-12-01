@@ -39,6 +39,8 @@ def test_experiment_configuration_is_frozen_and_round_trips_to_contract_json() -
     [
         lambda: PPOConfig(learning_rate=float("inf")),
         lambda: PPOConfig(learning_rate="0.1"),  # type: ignore[arg-type]
+        lambda: PPOConfig(batch_size=256.0),  # type: ignore[arg-type]
+        lambda: PPOConfig(batch_size=[]),  # type: ignore[arg-type]
         lambda: ExperimentConfig("invalid/id", None, 0, 1, "reward", PPOConfig()),
         lambda: ExperimentConfig("experiment-01", "invalid/id", 0, 1, "reward", PPOConfig()),
         lambda: ExperimentConfig("experiment-01", None, 0, 1, "", PPOConfig()),

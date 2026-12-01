@@ -141,6 +141,18 @@ class UnitLedger:
             raise LedgerError("ledger contains an invalid debit count")
         return row[0]
 
+    def has_debit(self, *, run_id: str, unit_id: str) -> bool:
+        """Check one unit's durable debit without modifying the ledger."""
+        self._opaque(run_id, "run_id")
+        self._opaque(unit_id, "unit_id")
+        with self._session() as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM unit_ledger WHERE run_id=? AND unit_id=?", (run_id, unit_id)
+                ).fetchone()
+                is not None
+            )
+
     def remaining_units(self, run_id: str) -> int:
         """Return reserved units which have not yet been debited or released."""
 

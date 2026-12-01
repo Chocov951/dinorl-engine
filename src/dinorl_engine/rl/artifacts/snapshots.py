@@ -229,6 +229,12 @@ def _valid_identifier(value: str, field: str) -> None:
 
 
 def _validated_evaluation(value: Mapping[str, object]) -> dict[str, object]:
+    if value.get("format") in {
+        "player-publication-evaluation-v1",
+        "player-publication-evaluation-v2",
+        "player-publication-evaluation-v3",
+    }:
+        return _validated_player_evaluation(value)
     if value.get("format") != "rl-s6-publication-evaluation-v1":
         raise SnapshotError("evaluation has an unsupported format")
     if value.get("eligible") is not True:
@@ -240,6 +246,146 @@ def _validated_evaluation(value: Mapping[str, object]) -> dict[str, object]:
     # envelope before it becomes an immutable artifact.
     if value.get("conforming_seed_count") not in (4, 5):
         raise SnapshotError("evaluation conforming seed count is invalid")
+    return dict(value)
+
+
+def _validated_player_evaluation(value: Mapping[str, object]) -> dict[str, object]:
+    from dinorl_engine.rl.evaluation.player_publication import (
+        assess_player_publication,
+        complete_evaluation_scores,
+        deterministic_candidate,
+    )
+    from dinorl_engine.rl.training.provenance import provenance_sha256
+
+    try:
+        fields = {
+            "format",
+            "run_id",
+            "unit",
+            "owner",
+            "checkpoint_sha256",
+            "config_sha256",
+            "evaluation_seed",
+            "candidate",
+            "stochastic",
+            "stochastic_extension",
+            "gate",
+        }
+        if value.get("format") in {
+            "player-publication-evaluation-v2",
+            "player-publication-evaluation-v3",
+        }:
+            fields |= {"runtime_provenance", "runtime_provenance_sha256", "lineage_verified"}
+        if set(value) != fields:
+            raise ValueError("invalid player evaluation envelope")
+        if value.get("format") in {
+            "player-publication-evaluation-v2",
+            "player-publication-evaluation-v3",
+        }:
+            runtime = value["runtime_provenance"]
+            if (
+                not isinstance(runtime, dict)
+                or set(runtime) != {"format", "python", "packages", "files"}
+                or runtime.get("format")
+                != (
+                    "player-runtime-provenance-v1"
+                    if value.get("format") == "player-publication-evaluation-v2"
+                    else "player-runtime-provenance-v2"
+                )
+                or not isinstance(runtime.get("python"), str)
+                or not isinstance(runtime.get("packages"), dict)
+                or not isinstance(runtime.get("files"), dict)
+                or not runtime["files"]
+                or any(
+                    not isinstance(name, str)
+                    or not isinstance(digest, str)
+                    or _HASH.fullmatch(digest) is None
+                    for name, digest in runtime["files"].items()
+                )
+                or provenance_sha256(runtime) != value["runtime_provenance_sha256"]
+                or value["lineage_verified"] is not True
+            ):
+                raise ValueError("invalid runtime provenance")
+        run_id, owner, digest, config_hash, seed = (
+            value["run_id"],
+            value["owner"],
+            value["checkpoint_sha256"],
+            value["config_sha256"],
+            value["evaluation_seed"],
+        )
+        if (
+            not isinstance(run_id, str)
+            or re.fullmatch(r"run-[0-9a-f]{32}", run_id) is None
+            or not isinstance(owner, str)
+            or _IDENTIFIER.fullmatch(owner) is None
+            or not isinstance(digest, str)
+            or _HASH.fullmatch(digest) is None
+            or not isinstance(config_hash, str)
+            or _HASH.fullmatch(config_hash) is None
+            or type(seed) is not int
+            or not 0 <= seed < 2**32
+        ):
+            raise ValueError("invalid player evaluation identity")
+        candidate = value["candidate"]
+        if not isinstance(candidate, Mapping):
+            raise ValueError("missing deterministic candidate")
+        base, reserved, unit, previous = (
+            candidate["base"],
+            candidate["reserved"],
+            candidate["current_unit"],
+            candidate["previous_unit"],
+        )
+        if any(type(item) is not int for item in (base, reserved, unit, previous)):
+            raise ValueError("invalid deterministic schedule")
+        records = [
+            {
+                "unit": previous,
+                "status": "completed",
+                "checkpoint_sha256": candidate["previous_checkpoint_sha256"],
+                "evaluation": candidate["previous_report"],
+            },
+            {
+                "unit": unit,
+                "status": "completed",
+                "checkpoint_sha256": digest,
+                "evaluation": candidate["current_report"],
+            },
+        ]
+        rebuilt = deterministic_candidate(
+            records, base=cast(int, base), reserved=cast(int, reserved), unit=cast(int, unit)
+        )
+        if rebuilt != candidate or candidate.get("status") != "candidate" or unit != value["unit"]:
+            raise ValueError("invalid deterministic evidence")
+        initial = value["stochastic"]
+        if not isinstance(initial, Mapping):
+            raise ValueError("missing stochastic evaluation")
+        counts = {
+            name: 400
+            for name in ("random-legal-v1", "aggressive-v1", "prudent-v1", "opportunist-v1")
+        }
+        scores = complete_evaluation_scores(initial, suite="publication", counts=counts)
+        if scores is None:
+            raise ValueError("invalid stochastic evaluation")
+        extension = value["stochastic_extension"]
+        extra_scores = None
+        if extension is not None:
+            if not isinstance(extension, Mapping):
+                raise ValueError("invalid stochastic extension")
+            extra_scores = complete_evaluation_scores(
+                extension, suite="publication", counts={name: 800 for name in counts}
+            )
+            if extra_scores is None:
+                raise ValueError("incomplete stochastic extension")
+        gate = assess_player_publication(
+            cast(Mapping[str, object], candidate["previous_scores"]),
+            cast(Mapping[str, object], candidate["current_scores"]),
+            scores,
+            extension=extra_scores,
+        )
+        if gate != value["gate"] or gate["status"] != "eligible":
+            raise ValueError("individual publication gate failed")
+    except (KeyError, TypeError, ValueError) as error:
+        raise SnapshotError("invalid player publication evaluation") from error
     return dict(value)
 
 
@@ -262,6 +408,7 @@ def _manifest(
     created_at: str,
     weights_hash: str,
     evaluation_hash: str,
+    checkpoint_lineage: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     _valid_identifier(snapshot_id, "snapshot_id")
     _valid_identifier(owner_id, "owner_id")
@@ -269,7 +416,7 @@ def _manifest(
     _valid_identifier(evaluation_id, "evaluation_id")
     if not created_at.endswith("Z"):
         raise SnapshotError("created_at must be an explicit UTC timestamp")
-    return {
+    manifest: dict[str, object] = {
         "schema_version": "1.0.0",
         "snapshot_version": SNAPSHOT_VERSION,
         "snapshot_id": snapshot_id,
@@ -286,6 +433,27 @@ def _manifest(
         "files": {"weights.safetensors": weights_hash, "evaluation.json": evaluation_hash},
         "created_at": created_at,
     }
+    if checkpoint_lineage is not None:
+        if set(checkpoint_lineage) != {"parent_checkpoint_id", "parent_checkpoint_sha256"}:
+            raise SnapshotError("invalid checkpoint lineage")
+        parent = checkpoint_lineage["parent_checkpoint_id"]
+        digest = checkpoint_lineage["parent_checkpoint_sha256"]
+        if parent is not None:
+            if (
+                not isinstance(parent, str)
+                or not isinstance(digest, str)
+                or _HASH.fullmatch(digest) is None
+            ):
+                raise SnapshotError("invalid checkpoint lineage")
+            _valid_identifier(parent, "parent_checkpoint_id")
+        elif digest is not None:
+            raise SnapshotError("invalid checkpoint lineage")
+        manifest.update(
+            schema_version="2.0.0",
+            source_parent_checkpoint_id=parent,
+            source_parent_checkpoint_sha256=digest,
+        )
+    return manifest
 
 
 def _registry_path(destination: Path) -> Path:
@@ -339,6 +507,7 @@ def publish_policy_snapshot(
     evaluation: Mapping[str, object],
     evaluation_id: str,
     created_at: str,
+    checkpoint_lineage: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Export a server-trusted compact policy as an immutable safe snapshot."""
 
@@ -349,6 +518,16 @@ def publish_policy_snapshot(
     if destination.name != snapshot_id:
         raise SnapshotError("snapshot destination must use its opaque snapshot_id")
     validated_evaluation = _validated_evaluation(evaluation)
+    if validated_evaluation.get("format") in {
+        "player-publication-evaluation-v1",
+        "player-publication-evaluation-v2",
+        "player-publication-evaluation-v3",
+    } and (
+        validated_evaluation.get("owner") != owner_id
+        or source_checkpoint_id
+        != f"{validated_evaluation['run_id']}-unit-{validated_evaluation['unit']}"
+    ):
+        raise SnapshotError("player evaluation identity differs from snapshot source")
     weights = _policy_weights(policy)
     evaluation_bytes = _canonical_json_bytes(validated_evaluation)
     manifest = _manifest(
@@ -359,6 +538,7 @@ def publish_policy_snapshot(
         created_at=created_at,
         weights_hash=_sha256(weights),
         evaluation_hash=_sha256(evaluation_bytes),
+        checkpoint_lineage=checkpoint_lineage,
     )
     manifest_bytes = _canonical_json_bytes(manifest)
     checksums = (
@@ -391,6 +571,27 @@ def _read_manifest(destination: Path) -> dict[str, object]:
         raise SnapshotError("invalid_manifest") from error
     if not isinstance(value, dict):
         raise SnapshotError("invalid_manifest")
+    schema_version = value.get("schema_version")
+    if schema_version == "2.0.0":
+        if (
+            "source_parent_checkpoint_id" not in value
+            or "source_parent_checkpoint_sha256" not in value
+        ):
+            raise SnapshotError("invalid_checkpoint_lineage")
+        parent = value["source_parent_checkpoint_id"]
+        parent_hash = value["source_parent_checkpoint_sha256"]
+        if parent is None:
+            if parent_hash is not None:
+                raise SnapshotError("invalid_checkpoint_lineage")
+        elif (
+            not isinstance(parent, str)
+            or _IDENTIFIER.fullmatch(parent) is None
+            or not isinstance(parent_hash, str)
+            or _HASH.fullmatch(parent_hash) is None
+        ):
+            raise SnapshotError("invalid_checkpoint_lineage")
+    elif schema_version != "1.0.0":
+        raise SnapshotError("incompatible_manifest_version")
     if value.get("snapshot_version") != SNAPSHOT_VERSION:
         raise SnapshotError("incompatible_snapshot_version")
     if value.get("architecture_id") != "mlp-compact-v2":
