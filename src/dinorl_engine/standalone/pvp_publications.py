@@ -106,7 +106,7 @@ class Publications:
         if runs is None:
             raise LookupError("Agent introuvable.")
         candidates: list[dict[str, object]] = []
-        ranked: list[tuple[tuple[float, float, int, int], dict[str, object]]] = []
+        ranked: list[tuple[tuple[int, float, float, int, int], dict[str, object]]] = []
         for index, run in enumerate(runs):
             run_id = run["run_id"]
             if re.fullmatch(r"run-[0-9a-f]{32}", run_id) is None:

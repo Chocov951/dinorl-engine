@@ -7,6 +7,7 @@ from pathlib import Path
 
 from sb3_contrib import MaskablePPO
 
+from dinorl_engine.controllers.protocol import Controller
 from dinorl_engine.controllers.random_legal import RANDOM_LEGAL_CONTROLLER_ID
 from dinorl_engine.controllers.scripted import SCRIPTED_CONTROLLER_IDS
 from dinorl_engine.match.replay import canonical_replay_json
@@ -118,6 +119,7 @@ def _evaluate(
     deterministic: bool,
     diagnostic_directory: Path | None,
     progress: Callable[[int, int], None] | None = None,
+    opponent_factory: Callable[[EvaluationGameSpec], Controller | None] | None = None,
 ) -> dict[str, object]:
     opponent_reports: dict[str, object] = {}
     diagnostics: list[dict[str, object]] = []
@@ -129,7 +131,13 @@ def _evaluate(
         captured_diagnostic = False
         for specification in games:
             result = run_evaluation_game(
-                model, specification, deterministic=deterministic, diagnostic_replay=False
+                model,
+                specification,
+                deterministic=deterministic,
+                diagnostic_replay=False,
+                opponent_controller=None
+                if opponent_factory is None
+                else opponent_factory(specification),
             )
             results.append(result)
             outcomes["wins"] += result.outcomes.wins
@@ -144,7 +152,13 @@ def _evaluate(
                 and not captured_diagnostic
             ):
                 diagnostic = run_evaluation_game(
-                    model, specification, deterministic=deterministic, diagnostic_replay=True
+                    model,
+                    specification,
+                    deterministic=deterministic,
+                    diagnostic_replay=True,
+                    opponent_controller=None
+                    if opponent_factory is None
+                    else opponent_factory(specification),
                 )
                 diagnostics.append(
                     _write_diagnostic(

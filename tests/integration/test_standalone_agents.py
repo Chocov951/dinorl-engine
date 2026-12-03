@@ -249,7 +249,9 @@ def test_player_can_submit_custom_ppo_and_reward_without_changing_rl_s6(
     assert response.status_code == 202
     detail = client.get(f"/api/training/{response.json['run_id']}")
     assert detail.status_code == 200
-    assert detail.json["player_config"] == settings
+    persisted = detail.json["player_config"]
+    assert {key: persisted[key] for key in settings} == settings
+    assert persisted["opponent_pool"]["id"] == "training-reference-v1"
 
 
 def test_guided_reward_endpoint_rejects_non_numeric_source(tmp_path: Path) -> None:

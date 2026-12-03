@@ -13,6 +13,7 @@ from pathlib import Path
 from dinorl_engine.rl.orchestration.database import OrchestrationStore
 from dinorl_engine.rl.s6_config import S6Config
 from dinorl_engine.standalone.checkpoint_evaluations import process_checkpoint_evaluation
+from dinorl_engine.standalone.player_evaluation import REFERENCE_SUITE, reference_scores
 from dinorl_engine.standalone.training_requests import (
     TrainingRequests,
     load_player_config,
@@ -24,7 +25,16 @@ def _valid_report(saved: object, *, checkpoint_hash: str, unit: int) -> bool:
     try:
         if not isinstance(saved, dict):
             return False
-        scores = saved["evaluation"]["scores"]
+        report = saved["evaluation"]
+        scores = report["scores"]
+        legacy = (
+            isinstance(scores, dict)
+            and set(scores) == {"random-legal-v1", "aggressive-v1", "prudent-v1", "opportunist-v1"}
+            and all(
+                type(score) in (int, float) and math.isfinite(score) and 0 <= score <= 1
+                for score in scores.values()
+            )
+        )
         return bool(
             set(saved)
             == {
@@ -41,11 +51,10 @@ def _valid_report(saved: object, *, checkpoint_hash: str, unit: int) -> bool:
             and saved.get("unit") == unit
             and saved.get("publication_eligible") is None
             and saved.get("publication_evaluation_status") == "not_evaluated"
-            and isinstance(scores, dict)
-            and set(scores) == {"random-legal-v1", "aggressive-v1", "prudent-v1", "opportunist-v1"}
-            and all(
-                type(score) in (int, float) and math.isfinite(score) and 0 <= score <= 1
-                for score in scores.values()
+            and (
+                reference_scores(report) is not None
+                if report.get("suite") == REFERENCE_SUITE
+                else legacy
             )
         )
     except (TypeError, KeyError, AttributeError):
@@ -56,12 +65,12 @@ def _evaluate_checkpoint(
     path: Path, seed: int, *, progress: Callable[[int, int], None] | None = None
 ) -> dict[str, object]:
     from dinorl_engine.rl.env.single_agent import DinoRLSingleAgentEnv
-    from dinorl_engine.rl.evaluation.suites import evaluate_deterministic
     from dinorl_engine.rl.training.unit import load_maskable_ppo
+    from dinorl_engine.standalone.player_evaluation import evaluate_reference
 
     environment = DinoRLSingleAgentEnv(seed=seed)
     try:
-        return evaluate_deterministic(
+        return evaluate_reference(
             load_maskable_ppo(path, environment), seed=seed, progress=progress
         )
     finally:
@@ -75,10 +84,10 @@ def _evaluate_initial_checkpoint(
     *,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, object]:
-    from dinorl_engine.rl.evaluation.suites import evaluate_deterministic
     from dinorl_engine.rl.orchestration.player_ppo import _player_starter_model
     from dinorl_engine.rl.s6 import _starter_model, _UniformScriptedPool
     from dinorl_engine.rl.training.player_config import PlayerTrainingConfig
+    from dinorl_engine.standalone.player_evaluation import evaluate_reference
 
     pool = _UniformScriptedPool()
     if player_config is None:
@@ -90,7 +99,7 @@ def _evaluate_initial_checkpoint(
     else:
         raise ValueError("invalid player configuration")
     try:
-        return evaluate_deterministic(model, seed=config.evaluation_seed, progress=progress)
+        return evaluate_reference(model, seed=config.evaluation_seed, progress=progress)
     finally:
         environment.close()
 
@@ -140,7 +149,7 @@ def finalize_one(
     evaluate: Callable[[Path, int], Mapping[str, object]] | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> str | None:
-    """Persist one deterministic diagnostic before marking the run completed."""
+    """Persist the final diagnostic before marking the run completed."""
     from dinorl_engine.rl.orchestration.database import JobStatus, OrchestrationError
     from dinorl_engine.rl.orchestration.player_ppo import (
         PPORecoveryBridge,

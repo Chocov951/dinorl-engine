@@ -126,7 +126,16 @@ unité validée, les nouvelles parties utilisent le dernier checkpoint validé.
 Les parties en cours conservent leur adversaire et son tirage aléatoire lors
 d’une interruption. La création d’une branche en self-play recharge les poids
 de départ et initialise de nouvelles parties et un nouvel optimiseur. Les
-diagnostics utilisent les adversaires de référence habituels.
+diagnostics utilisent le pool de référence de la bêta.
+
+Chaque diagnostic de la bêta joue **200 matchs**, à raison de 50 contre Agressif,
+50 contre Bouffeur, 50 contre Prudent et 50 contre random-legal. Par adversaire,
+les 25 aller-retours sont tirés de la seed de référence du serveur
+(`evaluation_seed` dans `configs/rl/s6.yaml`). Chaque aller-retour partage
+sa seed de carte et inverse l’initiative. Les actions de l’agent évalué sont
+échantillonnées avec un flux reproductible par partie. Les checkpoints
+sont comparés avec le même calendrier. Les rapports indiquent les seeds et
+les versions des bots utilisés. Les rapports historiques gardent leurs scores.
 
 Le worker traite réellement toutes les demandes en attente des bases indiquées,
 y compris les entraînements et les évaluations. Vérifier ces files avant de le

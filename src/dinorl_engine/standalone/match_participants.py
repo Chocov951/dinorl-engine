@@ -3,6 +3,8 @@
 import sqlite3
 from typing import TypedDict
 
+from dinorl_engine.standalone.training_bots import training_reference
+
 
 class Participant(TypedDict, total=False):
     name: str
@@ -21,7 +23,10 @@ def replay_participants(
         for side in ("A", "B"):
             controller = controllers.get(side)
             if isinstance(controller, dict) and isinstance(controller.get("id"), str):
-                participants[side] = {"name": controller["id"]}
+                reference = training_reference(controller["id"])
+                participants[side] = {
+                    "name": (reference.name or reference.id) if reference else controller["id"]
+                }
 
     if (
         connection.execute(
@@ -56,5 +61,6 @@ def replay_participants(
         if unit is not None:
             player["unit"] = unit
         participants["A"] = player
-        participants["B"] = {"name": opponent}
+        reference = training_reference(opponent)
+        participants["B"] = {"name": (reference.name or reference.id) if reference else opponent}
     return participants

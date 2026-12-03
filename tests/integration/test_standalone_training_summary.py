@@ -218,8 +218,9 @@ def test_agent_catalog_and_intermediate_resume(tmp_path, monkeypatch):
     assert submit(agent, "wrong-owner", parent, bob, bob_csrf).status_code == 409
     assert submit(agent, "wrong-hash", parent | {"parent_sha256": "b" * 64}).status_code == 409
 
+    original_settings = {key: detail["effective_config"][key] for key in ("reward_source", "ppo")}
     for key, settings in (
-        ("continue", detail["effective_config"]),
+        ("continue", original_settings),
         (
             "branch",
             PlayerTrainingConfig(REFERENCE_REWARD_SOURCE, PPOConfig(gamma=0.8)).to_mapping(),
@@ -230,7 +231,7 @@ def test_agent_catalog_and_intermediate_resume(tmp_path, monkeypatch):
         child = settle(response.json["run_id"])
         assert child["start_unit"] == 1
         assert child["last_unit"] == 2
-        assert child["effective_config"] == settings
+        assert child["effective_config"] == detail["effective_config"] | settings
     groups = alice.get(catalog).json
     assert len({group["run_id"] for group in groups}) == 3
     assert all(any(cp["unit"] == 2 for cp in group["checkpoints"]) for group in groups)
@@ -249,7 +250,7 @@ def test_agent_catalog_and_intermediate_resume(tmp_path, monkeypatch):
     self_play = submit(
         agent,
         "self-play-branch",
-        parent | {"player_config": detail["effective_config"], "pool_selection": "self-play"},
+        parent | {"player_config": original_settings, "pool_selection": "self-play"},
     )
     assert self_play.status_code == 202
     self_play_run = self_play.json["run_id"]
@@ -267,7 +268,7 @@ def test_agent_catalog_and_intermediate_resume(tmp_path, monkeypatch):
             "parent_run_id": self_play_run,
             "parent_unit": self_play_checkpoint["unit"],
             "parent_sha256": self_play_checkpoint["sha256"],
-            "player_config": detail["effective_config"],
+            "player_config": original_settings,
             "pool_selection": "parent",
         },
     )

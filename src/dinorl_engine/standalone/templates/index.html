@@ -36,7 +36,7 @@
 {% if training_enabled %}
 <section id="training-section" aria-labelledby="training-title"><h3 id="training-title">Entraînement</h3>
 <details><summary>Comprendre l’entraînement</summary>
-<p>Une unité correspond à 2 048 transitions d’apprentissage. Le budget réserve les unités demandées ; seules les unités validées sont facturées. Les diagnostics sont effectués au départ, toutes les cinq unités et à la fin.</p>
+<p>Une unité correspond à 2 048 transitions d’apprentissage. Le budget réserve les unités demandées ; seules les unités validées sont facturées. Les diagnostics jouent 200 matchs au départ, toutes les cinq unités et à la fin.</p>
 <p>La récompense indique ce que l’agent cherche à favoriser : choisissez les valeurs proposées ou modifiez le programme. La seed fixe le point de départ aléatoire de l’entraînement. Vous pourrez tester un checkpoint en privé ou continuer depuis celui-ci.</p>
 {% if pvp_enabled %}<p>Les diagnostics aident à choisir un checkpoint. Pour rendre une version visible dans « PvP », clique sur « Publier » à côté de ton agent.</p>
 {% else %}<p>Un diagnostic réussi ne garantit pas la publication. Si tu demandes l’évaluation de publication et qu’elle réussit, le serveur exporte automatiquement la version dans « Publications ».</p>{% endif %}
@@ -130,7 +130,7 @@
 {% endif %}
 <section id="view-history" hidden><h2>Combats récents</h2>
 <p>Choisissez deux adversaires pour regarder leur combat.</p>
-<form id="match-form" data-scripted-controllers="{{ controllers | tojson | forceescape }}">
+<form id="match-form" data-reference-controllers="{{ controllers | tojson | forceescape }}">
 <label>Raptor A <select name="a" required></select></label>
 <label>Raptor B <select name="b" required></select></label>
 <label>Seed (facultative) <input name="seed" type="number" min="0" max="4294967295" placeholder="Aléatoire"></label>

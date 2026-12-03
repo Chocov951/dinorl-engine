@@ -47,6 +47,8 @@ def test_bot_pool_ownership_archival_and_frozen_versions(tmp_path: Path) -> None
             registry.create_pool("alice", "Invalid", members)
     pool = registry.create_pool("alice", "Mixed", [bot, "aggressive-v1"])
     frozen = registry.freeze("alice", pool)
+    assert registry.list_all("alice")["pools"][0]["members"] == [bot, "bot-reference-agressif"]
+    assert frozen["members"][1]["id"] == "bot-reference-agressif"
     registry.edit_bot("alice", bot, SOURCE.replace("END_TURN", "BITE"))
     assert registry.freeze("alice", pool) != frozen
     with pytest.raises(ValueError):

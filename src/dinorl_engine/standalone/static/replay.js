@@ -56,7 +56,8 @@
   if ($("logout")) $("logout").onclick = async () => { await sessionReady; const response = await fetch("logout", {method:"POST", headers:{"X-CSRF-Token":csrf}}); if (response.ok) window.location.href="login"; };
   let botCatalog = {official: [], references: [], bots: [], pools: []};
   const recentMatchForm = $("match-form");
-  const scriptedControllerIds = JSON.parse(recentMatchForm.dataset.scriptedControllers);
+  const referenceControllers = JSON.parse(recentMatchForm.dataset.referenceControllers);
+  const referenceName = id => referenceControllers.find(bot => bot.id === id)?.name || id;
   let recentMatchPending = false;
   const botInfo = id => botCatalog.references.find(bot => bot.id === id)
     || botCatalog.bots.find(bot => bot.id === id) || {id};
@@ -220,10 +221,7 @@
     const fieldset = $("training-pool-members");
     const legend = fieldset.querySelector("legend");
     fieldset.replaceChildren(legend);
-    const previousScripted = botCatalog.official
-      .filter(id => pool?.members.includes(id))
-      .map(id => ({id, name:`${id} · historique`}));
-    const choices = [...botCatalog.references, ...botCatalog.bots, ...previousScripted];
+    const choices = [...botCatalog.references, ...botCatalog.bots];
     // Keep the existing draw order when the composition is edited.
     choices.sort((a, b) => {
       const position = id => (pool?.members.indexOf(id) ?? -1) + 1 || choices.length;
@@ -744,7 +742,7 @@
       const matches=await response.json(); $("private-list").replaceChildren(...matches.map(match=>{
         const key = `${match.run_id}:${match.unit}`;
         if (!match.snapshot_id && !privateMatchByCheckpoint.has(key)) privateMatchByCheckpoint.set(key, match);
-        const row=document.createElement("li");row.append(document.createTextNode(`${match.agent_name || "Agent"} · unité ${match.unit} · VS · ${match.opponent} · ${privateStatuses[match.status] || "État inconnu"} `));
+        const row=document.createElement("li");row.append(document.createTextNode(`${match.agent_name || "Agent"} · unité ${match.unit} · VS · ${referenceName(match.opponent)} · ${privateStatuses[match.status] || "État inconnu"} `));
         if(match.status==="completed") row.append(replayButton(match.id));
         return row;
       }));
@@ -771,8 +769,8 @@
       let matchKey, lastBody;
       opponentLabel.append("Adversaire", opponent);
       opponent.add(new Option("random-legal-v1", "random-legal-v1"));
-      for (const id of scriptedControllerIds) {
-        opponent.append(new Option(id, id));
+      for (const bot of referenceControllers) {
+        opponent.append(new Option(bot.name, bot.id));
       }
       seed.type = "number";
       seed.min = "0";
@@ -789,9 +787,9 @@
       function showStatus(match) {
         submit.disabled = match.status === "pending";
         const messages = {
-          pending: `Match contre ${match.opponent} en attente ou en cours…`,
-          completed: `Match contre ${match.opponent} terminé.`,
-          failed: `Le match contre ${match.opponent} a échoué. Tu peux réessayer.`,
+          pending: `Match contre ${referenceName(match.opponent)} en attente ou en cours…`,
+          completed: `Match contre ${referenceName(match.opponent)} terminé.`,
+          failed: `Le match contre ${referenceName(match.opponent)} a échoué. Tu peux réessayer.`,
         };
         status.replaceChildren(messages[match.status] || "État du match indisponible.");
         if (match.status === "completed") status.append(" ", replayButton(match.id));
@@ -936,7 +934,7 @@
       };
       return panel;
     }
-    async function refreshOfficial(){const response=await fetch("api/official-confrontations");if(!response.ok)throw new Error("Confrontations indisponibles.");const matches=await response.json();$("official-list").replaceChildren(...matches.map(match=>{const row=document.createElement("li"),status={pending:"en attente",completed:"terminée",failed:"échec"};row.append(document.createTextNode(`${match.opponent} · seed ${match.seed} · ${status[match.status]||"état inconnu"}${match.status==="completed"?` · score ${match.score}–${match.opponent_score} · ${match.wins} victoires / ${match.draws} nuls / ${match.losses} défaites`:""} `));match.rounds.forEach((id,index)=>row.append(replayButton(id,`Replay manche ${index+1}`)));return row;}));if(!matches.length)$("official-list").textContent="Aucune confrontation officielle.";}
+    async function refreshOfficial(){const response=await fetch("api/official-confrontations");if(!response.ok)throw new Error("Confrontations indisponibles.");const matches=await response.json();$("official-list").replaceChildren(...matches.map(match=>{const row=document.createElement("li"),status={pending:"en attente",completed:"terminée",failed:"échec"};row.append(document.createTextNode(`${referenceName(match.opponent)} · seed ${match.seed} · ${status[match.status]||"état inconnu"}${match.status==="completed"?` · score ${match.score}–${match.opponent_score} · ${match.wins} victoires / ${match.draws} nuls / ${match.losses} défaites`:""} `));match.rounds.forEach((id,index)=>row.append(replayButton(id,`Replay manche ${index+1}`)));return row;}));if(!matches.length)$("official-list").textContent="Aucune confrontation officielle.";}
     $("refresh-official").onclick=()=>refreshOfficial().catch(error=>{$("message").textContent=error.message;});
     refreshOfficial().catch(error=>{$("message").textContent=error.message;});
     async function refreshSnapshots() {
@@ -945,9 +943,9 @@
         const row=document.createElement("li"),labels={pending:"publication en attente",completed:"snapshot publié",failed:"publication échouée"};row.append(document.createTextNode(`Unité ${snapshot.unit} · ${labels[snapshot.status]||"statut inconnu"} · ${snapshot.snapshot_id}`));
         if(snapshot.status==="completed"){
           const form=document.createElement("form"),label=document.createElement("label"),opponent=document.createElement("select"),seed=document.createElement("input"),button=document.createElement("button");let key=null;
-          label.textContent="Adversaire ";for(const name of ["random-legal-v1",...scriptedControllerIds]){const option=document.createElement("option");option.value=name;option.textContent=name;opponent.append(option);}label.append(opponent);seed.type="number";seed.min="0";seed.max="2147483647";seed.value="20";seed.setAttribute("aria-label","Seed du match privé publié");button.textContent="Tester le snapshot publié";form.append(label,seed,button);
+          label.textContent="Adversaire ";opponent.append(new Option("random-legal-v1", "random-legal-v1"));for(const bot of referenceControllers)opponent.append(new Option(bot.name,bot.id));label.append(opponent);seed.type="number";seed.min="0";seed.max="2147483647";seed.value="20";seed.setAttribute("aria-label","Seed du match privé publié");button.textContent="Tester le snapshot publié";form.append(label,seed,button);
           form.onsubmit=async event=>{event.preventDefault();await sessionReady;button.disabled=true;if(!key)key=crypto.randomUUID();try{const response=await fetch("api/published-private-matches",{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":key,...(csrf?{"X-CSRF-Token":csrf}:{})},body:JSON.stringify({snapshot_id:snapshot.snapshot_id,opponent:opponent.value,seed:Number(seed.value)})});const result=await response.json();if(!response.ok){if(response.status<500)key=null;throw new Error(result.error||"Match impossible.");}key=null;$("message").textContent="Match privé diagnostique en attente du worker.";await refreshPrivate();}catch(error){$("message").textContent=error.message||"Erreur de communication.";}finally{button.disabled=false;}};row.append(form);
-          const officialForm=document.createElement("form"),officialLabel=document.createElement("label"),officialOpponent=document.createElement("select"),officialSeed=document.createElement("input"),officialButton=document.createElement("button");let officialKey=null;officialLabel.textContent="Bot officiel ";for(const id of scriptedControllerIds)officialOpponent.append(new Option(id,id));officialLabel.append(officialOpponent);officialSeed.type="number";officialSeed.min="0";officialSeed.max="2147483647";officialSeed.value="20";officialSeed.setAttribute("aria-label","Seed de la confrontation officielle");officialButton.textContent="Lancer un aller-retour";officialForm.append(officialLabel,officialSeed,officialButton);officialForm.onsubmit=async event=>{event.preventDefault();await sessionReady;officialButton.disabled=true;if(!officialKey)officialKey=crypto.randomUUID();try{const response=await fetch("api/official-confrontations",{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":officialKey,...(csrf?{"X-CSRF-Token":csrf}:{})},body:JSON.stringify({snapshot_id:snapshot.snapshot_id,opponent:officialOpponent.value,seed:Number(officialSeed.value)})});const result=await response.json();if(!response.ok){if(response.status<500)officialKey=null;throw new Error(result.error||"Confrontation impossible.");}officialKey=null;$("message").textContent="Confrontation en attente du worker.";await refreshOfficial();}catch(error){$("message").textContent=error.message||"Erreur de communication.";}finally{officialButton.disabled=false;}};row.append(officialForm);
+          const officialForm=document.createElement("form"),officialLabel=document.createElement("label"),officialOpponent=document.createElement("select"),officialSeed=document.createElement("input"),officialButton=document.createElement("button");let officialKey=null;officialLabel.textContent="Bot officiel ";for(const bot of referenceControllers)officialOpponent.append(new Option(bot.name,bot.id));officialLabel.append(officialOpponent);officialSeed.type="number";officialSeed.min="0";officialSeed.max="2147483647";officialSeed.value="20";officialSeed.setAttribute("aria-label","Seed de la confrontation officielle");officialButton.textContent="Lancer un aller-retour";officialForm.append(officialLabel,officialSeed,officialButton);officialForm.onsubmit=async event=>{event.preventDefault();await sessionReady;officialButton.disabled=true;if(!officialKey)officialKey=crypto.randomUUID();try{const response=await fetch("api/official-confrontations",{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":officialKey,...(csrf?{"X-CSRF-Token":csrf}:{})},body:JSON.stringify({snapshot_id:snapshot.snapshot_id,opponent:officialOpponent.value,seed:Number(officialSeed.value)})});const result=await response.json();if(!response.ok){if(response.status<500)officialKey=null;throw new Error(result.error||"Confrontation impossible.");}officialKey=null;$("message").textContent="Confrontation en attente du worker.";await refreshOfficial();}catch(error){$("message").textContent=error.message||"Erreur de communication.";}finally{officialButton.disabled=false;}};row.append(officialForm);
         }return row;
       }));
       if(!snapshots.length)$("snapshot-list").textContent="Aucune publication.";
@@ -971,13 +969,15 @@
         section.append(notice);
         return section;
       }
-      notice.textContent = "Résultats de ton agent. Une victoire vaut 1 point, un nul ½ point et une défaite 0. Le score est la moyenne par partie.";
+      notice.textContent = evaluation.suite === "player-reference-v1"
+        ? "200 matchs · 50 par adversaire · actions de l’agent échantillonnées. Une victoire vaut 1 point, un nul ½ et une défaite 0."
+        : "Diagnostic historique. Une victoire vaut 1 point, un nul ½ point et une défaite 0.";
       const list = document.createElement("ul");
       for (const [bot, score] of Object.entries(evaluation.scores)) {
         const item = document.createElement("li");
         const result = evaluation.opponents?.[bot];
         const counts = result ? ` · ${result.wins} victoires / ${result.draws} nuls / ${result.losses} défaites` : "";
-        item.textContent = `${bot} · score ${Number(score).toFixed(3)}${counts}`;
+        item.textContent = `${referenceName(bot)} · score ${Number(score).toFixed(3)}${counts}`;
         list.append(item);
       }
       section.append(notice, list);

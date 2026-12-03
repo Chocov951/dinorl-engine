@@ -13,14 +13,19 @@ from pathlib import Path
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from dinorl_engine.controllers.scripted import SCRIPTED_CONTROLLER_IDS
-from dinorl_engine.core.constants import MAP_ID
-from dinorl_engine.match.runner import run_match
+from dinorl_engine.core.constants import MAP_ID, Actor
+from dinorl_engine.match.replay import ReplayControllerDescriptor
+from dinorl_engine.match.runner import run_controller_match
 from dinorl_engine.standalone.accounts import initialize_accounts
 from dinorl_engine.standalone.jobs import JobConflict, JobStore
 from dinorl_engine.standalone.match_participants import replay_participants
 from dinorl_engine.standalone.training_bot_routes import training_bot_routes
-from dinorl_engine.standalone.training_bots import TrainingBotRegistry
+from dinorl_engine.standalone.training_bots import (
+    TrainingBotRegistry,
+    current_reference_id,
+    training_reference,
+    training_reference_pool,
+)
 from dinorl_engine.standalone.training_summary import best_unit, checkpoint_catalog_digest
 
 _STARTER_SHA256 = "50018e5c7b87ea369d0e01b4f2d4be9f1a24e3cab554c8170886fd6fb3c065e5"
@@ -276,7 +281,9 @@ def create_app(
         }
         return render_template(
             "index.html",
-            controllers=SCRIPTED_CONTROLLER_IDS,
+            controllers=[
+                {"id": bot.id, "name": bot.name} for bot in training_reference_pool().members
+            ],
             beta=beta,
             username=session.get("user") if beta else None,
             training_enabled=training is not None,
@@ -325,6 +332,7 @@ def create_app(
     def submit_training(agent_id: str):  # type: ignore[no-untyped-def]
         from dinorl_engine.rl.orchestration.player_ppo import player_config_sha256
         from dinorl_engine.rl.rewards.dsl import RewardParseError, RewardTypeError
+        from dinorl_engine.rl.training.config import PPOConfig
         from dinorl_engine.rl.training.player_config import PlayerTrainingConfig
         from dinorl_engine.standalone.training_requests import RequestConflict
 
@@ -381,6 +389,11 @@ def create_app(
                 if "player_config" not in value
                 else PlayerTrainingConfig.from_mapping(value["player_config"])
             )
+            pool_selection = value.get("pool_selection")
+            if pool_selection is None:
+                pool_selection = "parent" if "parent_run_id" in value else "official"
+            if player_config is None:
+                player_config = PlayerTrainingConfig(frozen_training_config.reward_dsl, PPOConfig())
             result = training.submit(
                 owner=session["user"] if beta else "local",
                 agent_id=agent_id,
@@ -392,7 +405,7 @@ def create_app(
                 parent_unit=value.get("parent_unit"),
                 parent_sha256=value.get("parent_sha256"),
                 player_config=player_config,
-                pool_selection=value.get("pool_selection"),
+                pool_selection=pool_selection,
                 parent_runtime_recorded=parent_runtime_recorded,
             )
         except (RewardParseError, RewardTypeError) as error:
@@ -1331,11 +1344,15 @@ def create_app(
         if (
             not isinstance(value, dict)
             or set(value) not in ({"a", "b"}, {"a", "b", "seed"})
-            or value["a"] not in SCRIPTED_CONTROLLER_IDS
-            or value["b"] not in SCRIPTED_CONTROLLER_IDS
+            or not isinstance(value["a"], str)
+            or not isinstance(value["b"], str)
             or ("seed" in value and type(value["seed"]) is not int)
             or ("seed" in value and not 0 <= value["seed"] < 2**63)
         ):
+            return jsonify(error="Choix des bots ou seed invalide."), 400
+        first = training_reference(current_reference_id(value["a"]))
+        second = training_reference(current_reference_id(value["b"]))
+        if first is None or second is None:
             return jsonify(error="Choix des bots ou seed invalide."), 400
         match_id = str(uuid.uuid4())
         try:
@@ -1343,11 +1360,18 @@ def create_app(
         except JobConflict:
             return jsonify(error="Quota atteint ou combat déjà en cours."), 429
         try:
-            outcome = run_match(
+            from random import Random
+
+            seed = value["seed"] if "seed" in value else secrets.randbelow(2**31)
+            initiative = Random(seed).choice(tuple(Actor))
+            outcome = run_controller_match(
                 map_id=MAP_ID,
-                seed=value["seed"] if "seed" in value else secrets.randbelow(2**31),
-                controller_a_id=value["a"],
-                controller_b_id=value["b"],
+                seed=seed,
+                first_actor=initiative,
+                controller_a=first.controller(initiative),
+                controller_b=second.controller(initiative),
+                controller_a_descriptor=ReplayControllerDescriptor("sequence", first.id),
+                controller_b_descriptor=ReplayControllerDescriptor("sequence", second.id),
                 include_replay=True,
             )
         except Exception:
@@ -1383,7 +1407,7 @@ def create_app(
             id=match_id,
             result=outcome.summary(),
             replay=outcome.replay,
-            participants={side: {"name": value[side.lower()]} for side in ("A", "B")},
+            participants={"A": {"name": first.name}, "B": {"name": second.name}},
         )
 
     @app.get("/api/matches")

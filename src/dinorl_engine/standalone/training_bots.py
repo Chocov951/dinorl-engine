@@ -10,10 +10,23 @@ from pathlib import Path
 
 from dinorl_engine.rl.rewards.decision import DECISION_LANGUAGE, compile_decision
 from dinorl_engine.rl.training.opponent_pool import (
-    OFFICIAL_BOTS,
     FrozenOpponent,
     FrozenOpponentPool,
 )
+
+_REFERENCE_ALIASES = {
+    "aggressive-v1": "bot-reference-agressif",
+    "opportunist-v1": "bot-reference-bouffeur",
+    "prudent-v1": "bot-reference-prudent",
+}
+
+
+def current_reference_id(bot_id: str) -> str:
+    return _REFERENCE_ALIASES.get(bot_id, bot_id)
+
+
+def current_pool_members(members: list[str]) -> list[str]:
+    return list(dict.fromkeys(current_reference_id(member) for member in members))
 
 
 @lru_cache(maxsize=1)
@@ -25,6 +38,17 @@ def training_reference_pool() -> FrozenOpponentPool:
 
 def training_reference(bot_id: str) -> FrozenOpponent | None:
     return next((bot for bot in training_reference_pool().members if bot.id == bot_id), None)
+
+
+def current_training_pool(pool: FrozenOpponentPool | None) -> FrozenOpponentPool:
+    if pool is None:
+        return training_reference_pool()
+    members: dict[str, FrozenOpponent] = {}
+    for member in pool.members:
+        alias = current_reference_id(member.id)
+        current = (training_reference(alias) or member) if alias != member.id else member
+        members.setdefault(current.id, current)
+    return FrozenOpponentPool(pool.id, pool.name, tuple(members.values()))
 
 
 class TrainingBotRegistry:
@@ -153,8 +177,9 @@ class TrainingBotRegistry:
             or len(set(members)) != len(members)
         ):
             raise ValueError("Choisissez un ou plusieurs bots distincts.")
+        members = current_pool_members(members)
         for bot_id in members:
-            if bot_id not in OFFICIAL_BOTS and training_reference(bot_id) is None:
+            if training_reference(bot_id) is None:
                 TrainingBotRegistry._bot(db, owner, bot_id)
         return json.dumps(members)
 
@@ -207,7 +232,7 @@ class TrainingBotRegistry:
                 )
             ]
             pools = [
-                {**dict(row), "members": json.loads(row["members"])}
+                {**dict(row), "members": current_pool_members(json.loads(row["members"]))}
                 for row in db.execute(
                     "SELECT id,name,members FROM training_bot_pools "
                     "WHERE owner=? AND archived=0 ORDER BY name,id",
@@ -231,13 +256,10 @@ class TrainingBotRegistry:
         if pool is None:
             raise ValueError("Pool indisponible.")
         members = []
-        for bot_id in json.loads(pool["members"]):
+        for bot_id in current_pool_members(json.loads(pool["members"])):
             reference = training_reference(bot_id)
             if reference is not None:
                 members.append(reference.to_mapping())
-                continue
-            if bot_id in OFFICIAL_BOTS:
-                members.append({"id": bot_id})
                 continue
             bot = TrainingBotRegistry._bot(cursor, owner, bot_id)
             version = cursor.execute(

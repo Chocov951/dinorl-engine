@@ -281,7 +281,7 @@ def test_private_match_uses_owned_checkpoint_and_survives_retry(
     assert match["agent_name"] == replay["participants"]["A"]["name"]
     assert match["agent_name"] == agent["name"]
     assert replay["participants"]["A"] == {"name": agent["name"], "player": "alice", "unit": 1}
-    assert replay["participants"]["B"] == {"name": "aggressive-v1"}
+    assert replay["participants"]["B"] == {"name": "Agressif"}
     assert bob.get(f"/api/matches/{match_id}").status_code == 404
     headers["Idempotency-Key"] = "tamper"
     second = alice.post("/api/private-matches", json=payload, headers=headers).json["id"]

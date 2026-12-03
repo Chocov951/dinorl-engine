@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
+from typing import cast
 
 from sb3_contrib import MaskablePPO
 
@@ -284,6 +285,7 @@ def run_evaluation_game(
     training_seed: int = 0,
     reward_program: CompiledReward | None = None,
     safe_feed_episode_cap: float | None = None,
+    opponent_controller: Controller | None = None,
 ) -> EvaluationGameResult:
     """Run one fixed game and keep full transition details only when explicitly requested."""
 
@@ -305,7 +307,11 @@ def run_evaluation_game(
         deterministic=deterministic,
         stochastic_seed=derive_game_stream_seed(game_id, policy_id=f"learner:{learner_policy_id}"),
     )
-    opponent = _opponent_controller(specification, game_id=game_id)
+    opponent = (
+        _opponent_controller(specification, game_id=game_id)
+        if opponent_controller is None
+        else opponent_controller
+    )
     recorder = (
         ReplayRecorder(
             state,
@@ -386,8 +392,8 @@ def run_evaluation_game(
             {
                 "actor": active.name,
                 "action": action.name,
-                "round": int(before["round"]),
-                "turn": int(before["turn"]),
+                "round": cast(int, before["round"]),
+                "turn": cast(int, before["turn"]),
                 "effects": [
                     {
                         key: (value.name if isinstance(value, Actor) else list(value))

@@ -219,7 +219,7 @@ def test_official_confrontation_is_owned_atomic_and_charged_once(
         assert observed.json["result"]["first_actor"] == ("A" if round_index == 0 else "B")
         assert observed.json["participants"] == {
             "A": {"name": "Raptor", "player": "alice", "unit": 5},
-            "B": {"name": payload["opponent"]},
+            "B": {"name": "Prudent"},
         }
         assert bob.get(f"/api/matches/{round_id}").status_code == 404
     with sqlite3.connect(path) as db:

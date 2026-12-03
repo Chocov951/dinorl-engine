@@ -13,7 +13,11 @@ from zoneinfo import ZoneInfo
 from dinorl_engine.rl.orchestration.database import OrchestrationStore
 from dinorl_engine.rl.training.opponent_pool import FrozenOpponentPool
 from dinorl_engine.rl.training.player_config import PlayerTrainingConfig
-from dinorl_engine.standalone.training_bots import TrainingBotRegistry, training_reference_pool
+from dinorl_engine.standalone.training_bots import (
+    TrainingBotRegistry,
+    current_training_pool,
+    training_reference_pool,
+)
 
 
 class RequestConflict(RuntimeError):
@@ -461,8 +465,11 @@ class TrainingRequests:
                 self_play = pool_selection == "self-play"
                 if pool_selection == "parent":
                     parent_settings = load_player_config(parent[8], parent[4])
-                    pool = None if parent_settings is None else parent_settings.opponent_pool
                     self_play = parent_settings is not None and parent_settings.self_play
+                    if not self_play:
+                        pool = current_training_pool(
+                            None if parent_settings is None else parent_settings.opponent_pool
+                        )
                 elif pool_selection == "official":
                     pool = training_reference_pool()
                 elif not self_play:

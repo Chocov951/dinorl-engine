@@ -17,10 +17,11 @@ from dinorl_engine.rl.rewards.decision import compile_decision
 from dinorl_engine.rl.rewards.decision_controller import DecisionBotError, DecisionController
 from dinorl_engine.rl.rewards.dsl import RewardParseError, RewardTypeError
 from dinorl_engine.rl.rewards.runtime import RewardRuntimeError
-from dinorl_engine.rl.training.opponent_pool import OFFICIAL_BOTS, FrozenOpponent
+from dinorl_engine.rl.training.opponent_pool import FrozenOpponent
 from dinorl_engine.standalone.jobs import JobConflict, JobStore
 from dinorl_engine.standalone.training_bots import (
     TrainingBotRegistry,
+    current_reference_id,
     training_reference,
     training_reference_pool,
 )
@@ -56,7 +57,7 @@ def training_bot_routes(registry: TrainingBotRegistry, jobs: JobStore, *, beta: 
         ]
         return jsonify(
             **registry.list_all(owner()),
-            official=OFFICIAL_BOTS,
+            official=[bot.id for bot in reference_pool.members],
             references=references,
             reference_pool_id=reference_pool.id,
         )
@@ -148,20 +149,18 @@ def training_bot_routes(registry: TrainingBotRegistry, jobs: JobStore, *, beta: 
 
     def play_trial(bot_id: str, opponent: str, seed: int) -> tuple[Response, int]:
         account = owner()
-        official = opponent in OFFICIAL_BOTS
+        bot_id, opponent = current_reference_id(bot_id), current_reference_id(opponent)
         first_reference = training_reference(bot_id)
         reference = training_reference(opponent)
         bot_ids = []
         if first_reference is None:
             bot_ids.append(bot_id)
-        if reference is None and not official and opponent not in bot_ids:
+        if reference is None and opponent not in bot_ids:
             bot_ids.append(opponent)
         programs = registry.active_programs(account, *bot_ids)
         member = first_reference or FrozenOpponent.from_mapping({"id": bot_id, **programs[bot_id]})
         if reference is not None:
             rival = reference
-        elif official:
-            rival = FrozenOpponent(opponent)
         else:
             rival = FrozenOpponent.from_mapping({"id": opponent, **programs[opponent]})
         version_id = member.version_id

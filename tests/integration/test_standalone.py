@@ -46,7 +46,8 @@ def test_standalone_renders_and_runs_scripted_match(tmp_path: Path) -> None:
     client = create_app(database=tmp_path / "matches.sqlite3").test_client()
     page = client.get("/")
     assert page.status_code == 200
-    assert b"aggressive-v1" in page.data
+    assert b"bot-reference-agressif" in page.data
+    assert b"aggressive-v1" not in page.data
     response = client.post(
         "/api/matches", json={"a": "aggressive-v1", "b": "prudent-v1", "seed": 20}
     )
@@ -54,7 +55,7 @@ def test_standalone_renders_and_runs_scripted_match(tmp_path: Path) -> None:
     data = response.get_json()
     assert data["replay"]["events"][0]["type"] == "match_started"
     assert data["result"]["reason"]
-    assert data["participants"] == {"A": {"name": "aggressive-v1"}, "B": {"name": "prudent-v1"}}
+    assert data["participants"] == {"A": {"name": "Agressif"}, "B": {"name": "Prudent"}}
 
 
 def test_standalone_rejects_invalid_inputs(tmp_path: Path) -> None:
@@ -136,7 +137,7 @@ def test_failed_simulation_releases_reservation(
     def fail(**kwargs: object) -> None:
         raise RuntimeError("failed")
 
-    monkeypatch.setattr("dinorl_engine.standalone.run_match", fail)
+    monkeypatch.setattr("dinorl_engine.standalone.run_controller_match", fail)
     assert (
         client.post("/api/matches", json={"a": "aggressive-v1", "b": "prudent-v1"}).status_code
         == 500

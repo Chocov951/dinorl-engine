@@ -43,15 +43,18 @@ def submit_official_match(
     opponent: str,
     seed: int,
 ) -> str:
-    from dinorl_engine.controllers.scripted import SCRIPTED_CONTROLLER_IDS
+    from dinorl_engine.standalone.training_bots import current_reference_id, training_reference
 
+    if not isinstance(opponent, str):
+        raise ValueError("invalid official opponent")
+    opponent = current_reference_id(opponent)
     if (
         not owner
         or not isinstance(key, str)
         or not 0 < len(key) <= 128
         or not isinstance(snapshot_id, str)
         or re.fullmatch(r"snapshot-[0-9a-f]{32}", snapshot_id) is None
-        or opponent not in SCRIPTED_CONTROLLER_IDS
+        or training_reference(opponent) is None
         or type(seed) is not int
         or not 0 <= seed < 2**31
     ):
@@ -65,7 +68,11 @@ def submit_official_match(
             (owner, key),
         ).fetchone()
         if existing is not None:
-            if existing[1:] != (snapshot_id, opponent, seed):
+            if (existing[1], current_reference_id(existing[2]), existing[3]) != (
+                snapshot_id,
+                opponent,
+                seed,
+            ):
                 raise RequestConflict("idempotency key conflicts")
             return str(existing[0])
         snapshot = db.execute(
@@ -262,6 +269,7 @@ def play_official_pair(
     from dinorl_engine.rl.env.single_agent import DinoRLSingleAgentEnv
     from dinorl_engine.rl.evaluation.match import run_evaluation_game
     from dinorl_engine.rl.evaluation.stochastic import paired_game_specs
+    from dinorl_engine.standalone.player_evaluation import reference_controller
 
     env_value, policy_value, manifest, evaluation = load_owned_snapshot(
         root,
@@ -289,6 +297,7 @@ def play_official_pair(
                 checkpoint_sha256=files["weights.safetensors"],
                 configuration_sha256=cast(str, evaluation["config_sha256"]),
                 training_seed=training_seed,
+                opponent_controller=reference_controller(specification),
             )
             if (
                 game.replay is None

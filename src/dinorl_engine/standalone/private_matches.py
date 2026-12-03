@@ -9,9 +9,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from dinorl_engine.controllers.random_legal import RANDOM_LEGAL_CONTROLLER_ID
-from dinorl_engine.controllers.scripted import SCRIPTED_CONTROLLER_IDS
 from dinorl_engine.rl.orchestration.database import OrchestrationStore
 from dinorl_engine.rl.s6_config import S6Config
+from dinorl_engine.standalone.player_evaluation import reference_controller
+from dinorl_engine.standalone.training_bots import current_reference_id, training_reference
 from dinorl_engine.standalone.training_requests import (
     RequestConflict,
     TrainingRequests,
@@ -49,6 +50,9 @@ def submit(
     seed: int,
     snapshot_id: str | None = None,
 ) -> str:
+    if not isinstance(opponent, str):
+        raise ValueError("invalid private opponent")
+    opponent = current_reference_id(opponent)
     if (
         not owner
         or not isinstance(key, str)
@@ -59,7 +63,7 @@ def submit(
         or unit < 0
         or not isinstance(sha256, str)
         or re.fullmatch(r"[0-9a-f]{64}", sha256) is None
-        or opponent not in (*SCRIPTED_CONTROLLER_IDS, RANDOM_LEGAL_CONTROLLER_ID)
+        or (opponent != RANDOM_LEGAL_CONTROLLER_ID and training_reference(opponent) is None)
         or type(seed) is not int
         or not 0 <= seed < 2**31
         or (snapshot_id is not None and re.fullmatch(r"snapshot-[0-9a-f]{32}", snapshot_id) is None)
@@ -75,7 +79,8 @@ def submit(
             (owner, key),
         ).fetchone()
         if existing:
-            if existing[1:] != (run_id, unit, sha256, opponent, seed, snapshot_id):
+            previous = (*existing[1:4], current_reference_id(existing[4]), *existing[5:])
+            if previous != (run_id, unit, sha256, opponent, seed, snapshot_id):
                 raise RequestConflict("idempotency key conflicts")
             return str(existing[0])
         if (
@@ -173,9 +178,11 @@ def play_checkpoint(
     env = DinoRLSingleAgentEnv(seed=seed)
     try:
         model = load_maskable_ppo(path, env)
+        specification = EvaluationGameSpec(seed, opponent, Actor.A, Actor.A)
         game = run_evaluation_game(
             model,
-            EvaluationGameSpec(seed, opponent, Actor.A, Actor.A),
+            specification,
+            opponent_controller=reference_controller(specification),
             deterministic=False,
             diagnostic_replay=True,
             checkpoint_sha256=checkpoint_sha256,
@@ -216,9 +223,11 @@ def play_starter_checkpoint(
     else:
         raise ValueError("invalid player configuration")
     try:
+        specification = EvaluationGameSpec(seed, opponent, Actor.A, Actor.A)
         game = run_evaluation_game(
             model,
-            EvaluationGameSpec(seed, opponent, Actor.A, Actor.A),
+            specification,
+            opponent_controller=reference_controller(specification),
             deterministic=False,
             diagnostic_replay=True,
             checkpoint_id="starter-zero-v1",
@@ -317,9 +326,11 @@ def play_published_snapshot(
     model = cast(MaskablePPO, model_value)
     files = cast(dict[str, str], manifest["files"])
     try:
+        specification = EvaluationGameSpec(seed, opponent, Actor.A, Actor.A)
         game = run_evaluation_game(
             model,
-            EvaluationGameSpec(seed, opponent, Actor.A, Actor.A),
+            specification,
+            opponent_controller=reference_controller(specification),
             deterministic=False,
             diagnostic_replay=True,
             checkpoint_id=snapshot_id,

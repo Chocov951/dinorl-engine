@@ -8,6 +8,8 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from dinorl_engine.standalone.player_evaluation import REFERENCE_SUITE, reference_scores
+
 _OPPONENTS = frozenset(("random-legal-v1", "aggressive-v1", "prudent-v1", "opportunist-v1"))
 
 
@@ -49,7 +51,10 @@ def finish_checkpoint_evaluation(
     path: Path, *, run_id: str, unit: int, checkpoint_sha256: str, evaluation: Mapping[str, object]
 ) -> None:
     scores = evaluation.get("scores")
-    if (
+    if evaluation.get("suite") == REFERENCE_SUITE:
+        if reference_scores(evaluation) is None:
+            raise CheckpointEvaluationConflict("incomplete reference diagnostic")
+    elif (
         not isinstance(scores, Mapping)
         or set(scores) != _OPPONENTS
         or any(
@@ -139,7 +144,7 @@ def process_checkpoint_evaluation(
     evaluate_initial: Callable[..., Mapping[str, object]],
     evaluate_checkpoint: Callable[[Path, int], Mapping[str, object]],
 ) -> str | None:
-    """Run one due deterministic diagnostic and persist it independently of billing."""
+    """Run one due diagnostic and persist it independently of billing."""
     from dinorl_engine.rl.evaluation.player_schedule import due_checkpoint_units
     from dinorl_engine.rl.orchestration.database import OrchestrationStore
     from dinorl_engine.rl.orchestration.player_ppo import (
