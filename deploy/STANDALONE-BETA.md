@@ -54,6 +54,21 @@ les sessions du compte sont révoquées. Le compte doit déjà exister. Transmet
 le nouveau mot de passe par un canal convenu séparément ; il n'existe pas de
 réinitialisation autonome par email.
 
+## Accorder des unités d’entraînement
+
+Depuis SSH, cette commande ajoute 50 unités au quota d’Alice pour le jour
+en cours, selon le fuseau enregistré dans la base web.
+
+```bash
+sudo -u dinorl /opt/dinorl/.venv/bin/python -m dinorl_engine.standalone.training_budget --database /var/lib/dinorl/web.sqlite3 --username alice --units 50
+```
+
+Le compte doit déjà exister. Chaque invocation réussie ajoute un nouveau
+bonus et affiche le quota total du jour. Les bonus expirent à minuit dans le
+fuseau du budget. Les réservations, unités consommées et checkpoints existants
+sont conservés. Le nouveau quota est pris en compte dès l’actualisation de
+la page et lors de la prochaine soumission.
+
 Planifier hors du processus web les tâches suivantes, après sauvegarde et essai
 sur copie. La première met en échec les demandes de match synchrone restées
 ouvertes plus de dix minutes ; les matchs privés en file durable sont exclus et

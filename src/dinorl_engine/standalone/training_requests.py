@@ -58,6 +58,16 @@ class TrainingRequests:
             if stored_timezone != (timezone,):
                 raise RequestConflict("training quota timezone differs from stored configuration")
             connection.execute(
+                "CREATE TABLE IF NOT EXISTS player_training_grants ("
+                "id INTEGER PRIMARY KEY, owner TEXT NOT NULL, budget_day TEXT NOT NULL, "
+                "units INTEGER NOT NULL CHECK(units > 0), "
+                "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS player_training_grants_owner_day "
+                "ON player_training_grants(owner,budget_day)"
+            )
+            connection.execute(
                 "CREATE TABLE IF NOT EXISTS player_training_requests ("
                 "run_id TEXT PRIMARY KEY, owner TEXT NOT NULL, agent_id TEXT NOT NULL, "
                 "seed INTEGER NOT NULL, units INTEGER NOT NULL, request_key TEXT NOT NULL, "
@@ -214,12 +224,43 @@ class TrainingRequests:
                 return False
         return True
 
+    def _budget_limit(self, connection: sqlite3.Connection, owner: str, day: str) -> int:
+        (bonus,) = connection.execute(
+            "SELECT COALESCE(SUM(units),0) FROM player_training_grants "
+            "WHERE owner=? AND budget_day=?",
+            (owner, day),
+        ).fetchone()
+        return self.daily_limit + int(bonus)
+
+    def grant_units(self, *, owner: str, units: int) -> tuple[str, int]:
+        """Credit one account for its current budget day and return its new daily limit."""
+        if not owner or type(units) is not int or units <= 0:
+            raise ValueError("Indique un compte et un nombre d’unités strictement positif.")
+        with sqlite3.connect(self.path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if (
+                connection.execute("SELECT 1 FROM accounts WHERE username=?", (owner,)).fetchone()
+                is None
+            ):
+                raise RequestConflict(f"Compte introuvable : {owner}")
+            day = datetime.now(UTC).astimezone(self.timezone).date().isoformat()
+            limit = self._budget_limit(connection, owner, day) + units
+            if limit > 2**63 - 1:
+                raise ValueError("Le quota total dépasse la capacité de stockage.")
+            connection.execute(
+                "INSERT INTO player_training_grants(owner,budget_day,units) VALUES (?,?,?)",
+                (owner, day, units),
+            )
+        return day, limit
+
     def budget(self, *, owner: str) -> dict[str, object]:
         """Show the same current-day reservations used by the atomic submission check."""
         if not owner:
             raise ValueError("owner is required")
         day = datetime.now(UTC).astimezone(self.timezone).date().isoformat()
         with sqlite3.connect(self.path) as connection:
+            connection.execute("BEGIN")
+            limit = self._budget_limit(connection, owner, day)
             reserved, consumed = connection.execute(
                 "SELECT COALESCE(SUM(CASE WHEN settled_units IS NULL THEN units ELSE 0 END),0), "
                 "COALESCE(SUM(CASE WHEN settled_units IS NOT NULL "
@@ -227,15 +268,15 @@ class TrainingRequests:
                 "FROM player_training_requests WHERE owner=? AND budget_day=?",
                 (owner, day),
             ).fetchone()
-        if min(reserved, consumed) < 0 or reserved + consumed > self.daily_limit:
+        if min(reserved, consumed) < 0 or reserved + consumed > limit:
             raise RequestConflict("training budget is inconsistent")
         return {
             "day": day,
             "timezone": str(self.timezone),
-            "limit_units": self.daily_limit,
+            "limit_units": limit,
             "reserved_units": reserved,
             "consumed_units": consumed,
-            "remaining_units": self.daily_limit - reserved - consumed,
+            "remaining_units": limit - reserved - consumed,
         }
 
     def submit(
@@ -337,7 +378,7 @@ class TrainingRequests:
                 "WHERE owner=? AND budget_day=?",
                 (owner, day),
             ).fetchone()[0]
-            if used + units > self.daily_limit:
+            if used + units > self._budget_limit(connection, owner, day):
                 raise RequestConflict("daily training budget exhausted")
             existing_run = connection.execute(
                 "SELECT 1 FROM player_training_requests WHERE agent_id=? AND owner=? "
