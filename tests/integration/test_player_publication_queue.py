@@ -95,6 +95,10 @@ def test_queued_evaluation_reuses_candidate_and_persists_immutable_result(
         process_publication_evaluation(**common, evaluate=lambda *args: pytest.fail("duplicate"))
         is None
     )
+    with sqlite3.connect(requests.path) as db:
+        assert db.execute(
+            "SELECT owner,run_id,unit,status FROM player_snapshot_requests"
+        ).fetchall() == [("alice", run_id, 5, "pending")]
 
 
 def test_worker_prioritizes_a_queued_publication_evaluation(
@@ -146,6 +150,7 @@ def test_evaluation_failure_is_retried_three_times_without_false_success(
         row = db.execute(
             "SELECT status,attempts,report_json FROM player_publication_evaluations"
         ).fetchone()
+        assert db.execute("SELECT COUNT(*) FROM player_snapshot_requests").fetchone()[0] == 0
     assert row == ("failed", 3, None)
     assert (
         process_publication_evaluation(**common, evaluate=lambda *args: pytest.fail("no retry"))

@@ -8,6 +8,7 @@ from dinorl_engine.core.actions import Action
 from dinorl_engine.core.constants import (
     ACTION_VERSION,
     ENGINE_VERSION,
+    LEGACY_RULES_VERSION,
     OBSERVATION_VERSION,
     REPLAY_VERSION,
     RULES_VERSION,
@@ -46,6 +47,7 @@ from dinorl_engine.core.state import (
 __all__ = ["DinoRLEnv", "GameResult"]
 
 _MAX_SEED = (1 << 63) - 1
+_FEED_ENDURANCE = {LEGACY_RULES_VERSION: 2, RULES_VERSION: 1}
 _MOVEMENT_DELTAS: dict[Action, tuple[int, int]] = {
     Action.MOVE_NORTH: (-1, 0),
     Action.MOVE_EAST: (0, 1),
@@ -72,11 +74,23 @@ class GameResult:
 class DinoRLEnv:
     """Own and mutate the state of one deterministic game."""
 
-    def __init__(self, map_id: str, seed: int, replay: bool = False, max_rounds: int = 30) -> None:
+    def __init__(
+        self,
+        map_id: str,
+        seed: int,
+        replay: bool = False,
+        max_rounds: int = 30,
+        *,
+        rules_version: str = RULES_VERSION,
+    ) -> None:
         if type(seed) is not int or not 0 <= seed <= _MAX_SEED:
             raise ValueError("seed must be an integer between 0 and 2**63 - 1")
         if type(max_rounds) is not int or max_rounds <= 0:
             raise ValueError("max_rounds must be a positive integer")
+        if rules_version not in _FEED_ENDURANCE:
+            raise ValueError("unsupported rules version")
+        self._rules_version = rules_version
+        self._feed_endurance = _FEED_ENDURANCE[rules_version]
         self._arena: ArenaMap = load_map(map_id)
         self.seed = seed
         self.replay = replay
@@ -139,7 +153,7 @@ class DinoRLEnv:
         self._action_count = 0
         self._state = GameState(
             engine_version=ENGINE_VERSION,
-            rules_version=RULES_VERSION,
+            rules_version=self._rules_version,
             action_version=ACTION_VERSION,
             observation_version=OBSERVATION_VERSION,
             replay_version=REPLAY_VERSION,
@@ -221,7 +235,11 @@ class DinoRLEnv:
     def _feed_is_legal(self) -> bool:
         actor = self.state.raptor(self.state.active_actor)
         carcass_id = self._carcass_at_active_actor()
-        if not actor.main_action_available or actor.endurance < 2 or carcass_id is None:
+        if (
+            not actor.main_action_available
+            or actor.endurance < self._feed_endurance
+            or carcass_id is None
+        ):
             return False
         if carcass_id == "carcass_center":
             return self.state.central_carcass.status == "active"
@@ -438,7 +456,7 @@ class DinoRLEnv:
         if carcass_id is None:
             raise RuntimeError("legal FEED action has no carcass under active actor")
         self.state.claim_main_action()
-        actor.endurance -= 2
+        actor.endurance -= self._feed_endurance
         actor.consumption_pending = carcass_id
         if carcass_id == "carcass_center":
             central = self.state.central_carcass
@@ -453,7 +471,7 @@ class DinoRLEnv:
         return ActionTransition(
             action=Action.FEED,
             actor=actor_id,
-            cost=ActionCost(movement=0, endurance=2),
+            cost=ActionCost(movement=0, endurance=self._feed_endurance),
             effects=(
                 ConsumptionStartedEffect(actor=actor_id, carcass_id=carcass_id),
                 TurnEndedEffect(actor=actor_id),

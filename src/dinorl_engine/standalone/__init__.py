@@ -18,6 +18,10 @@ from dinorl_engine.core.constants import MAP_ID
 from dinorl_engine.match.runner import run_match
 from dinorl_engine.standalone.accounts import initialize_accounts
 from dinorl_engine.standalone.jobs import JobConflict, JobStore
+from dinorl_engine.standalone.match_participants import replay_participants
+from dinorl_engine.standalone.training_bot_routes import training_bot_routes
+from dinorl_engine.standalone.training_bots import TrainingBotRegistry
+from dinorl_engine.standalone.training_summary import best_unit, checkpoint_catalog_digest
 
 _STARTER_SHA256 = "50018e5c7b87ea369d0e01b4f2d4be9f1a24e3cab554c8170886fd6fb3c065e5"
 _STARTER_PATH = (
@@ -95,6 +99,8 @@ def create_app(
                 )
             connection.execute("DROP TABLE matches_legacy")
     jobs = JobStore(database_path, timezone=timezone)
+    bot_registry = TrainingBotRegistry(database_path)
+    app.register_blueprint(training_bot_routes(bot_registry, jobs, beta=beta))
     from dinorl_engine.standalone.official_matches import initialize as initialize_official_matches
     from dinorl_engine.standalone.private_matches import initialize as initialize_private_matches
 
@@ -119,6 +125,33 @@ def create_app(
         training = TrainingRequests(database_path, timezone=timezone)
     if beta:
         initialize_accounts(database_path)
+    pvp_enabled = (
+        beta
+        and training is not None
+        and scheduler is not None
+        and training_root is not None
+        and frozen_training_config is not None
+    )
+    if (
+        beta
+        and training is not None
+        and scheduler is not None
+        and training_root is not None
+        and frozen_training_config is not None
+    ):
+        from dinorl_engine.standalone import arena, pvp_matches, pvp_publications, pvp_routes
+
+        pvp_publications.initialize(database_path)
+        pvp_matches.initialize(database_path)
+        arena.initialize(database_path)
+        app.register_blueprint(
+            pvp_routes.routes(
+                pvp_publications.Publications(
+                    training, scheduler, training_root, frozen_training_config
+                ),
+                match_limit=jobs.daily_limit,
+            )
+        )
     dummy_hash = generate_password_hash(secrets.token_urlsafe(32)) if beta else ""
 
     @app.before_request
@@ -230,13 +263,26 @@ def create_app(
 
     @app.get("/")
     def index():  # type: ignore[no-untyped-def]
+        from dinorl_engine.rl.rewards.dsl import DECISION_PROFILE, REWARD_PROFILE
+
+        catalogs = {
+            profile.entrypoint: {
+                "types": sorted(profile.types),
+                "constants": sorted(profile.constants),
+                "builtins": sorted(profile.builtins),
+                "fields": sorted({field for path in profile.fields for field in path}),
+            }
+            for profile in (REWARD_PROFILE, DECISION_PROFILE)
+        }
         return render_template(
             "index.html",
             controllers=SCRIPTED_CONTROLLER_IDS,
             beta=beta,
             username=session.get("user") if beta else None,
             training_enabled=training is not None,
+            pvp_enabled=pvp_enabled,
             reference_reward=(frozen_training_config.reward_dsl if frozen_training_config else ""),
+            dsl_catalogs=catalogs,
         )
 
     @app.post("/api/reward/guided")
@@ -252,6 +298,29 @@ def create_app(
             return jsonify(error="Coefficients de récompense invalides."), 400
         return jsonify(source=source, warnings=list(compile_reward(source).warnings))
 
+    @app.post("/api/reward/validate")
+    def validate_reward():  # type: ignore[no-untyped-def]
+        from dinorl_engine.rl.rewards.dsl import RewardParseError, RewardTypeError
+        from dinorl_engine.rl.rewards.runtime import compile_reward
+
+        if training is None:
+            return jsonify(error="Entraînement indisponible."), 503
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) != {"source"}:
+            return jsonify(error="Programme de récompense invalide."), 400
+        source = data["source"]
+        if not isinstance(source, str) or not source.strip():
+            return jsonify(error="Le programme ne peut pas être vide."), 400
+        try:
+            program = compile_reward(source)
+        except (RewardParseError, RewardTypeError) as error:
+            return jsonify(
+                error=str(error), code=error.code, line=error.span.line, column=error.span.column
+            ), 400
+        except (UnicodeError, RecursionError):
+            return jsonify(error="Encodage ou imbrication du programme invalide."), 400
+        return jsonify(warnings=list(program.warnings))
+
     @app.post("/api/agents/<agent_id>/training")
     def submit_training(agent_id: str):  # type: ignore[no-untyped-def]
         from dinorl_engine.rl.orchestration.player_ppo import player_config_sha256
@@ -262,24 +331,34 @@ def create_app(
         if training is None or frozen_training_config is None:
             return jsonify(error="Entraînement indisponible."), 503
         value = request.get_json(silent=True)
-        if not isinstance(value, dict) or set(value) - {"player_config"} not in (
+        if not isinstance(value, dict) or set(value) - {"player_config", "pool_selection"} not in (
             {"seed", "units"},
             {"seed", "units", "parent_run_id", "parent_unit", "parent_sha256"},
         ):
             return jsonify(error="Paramètres invalides."), 400
+        parent_runtime_recorded = None
         if "parent_run_id" in value:
             parent_id = value["parent_run_id"]
             if not isinstance(parent_id, str):
                 return jsonify(error="Paramètres invalides."), 400
-            checkpoints = training_checkpoints(parent_id)
+            if type(value["parent_unit"]) is not int or value["parent_unit"] <= 0:
+                return jsonify(error="Checkpoint indisponible."), 409
+            checkpoints = training_checkpoints(parent_id, selected_unit=value["parent_unit"])
             if not hasattr(checkpoints, "get_json") or checkpoints.status_code != 200:
                 return jsonify(error="Checkpoint indisponible."), 409
             available = checkpoints.get_json()
-            if not any(
-                item["unit"] == value["parent_unit"] and item["sha256"] == value["parent_sha256"]
-                for item in available
-            ):
+            selected = next(
+                (
+                    item
+                    for item in available
+                    if item["unit"] == value["parent_unit"]
+                    and item["sha256"] == value["parent_sha256"]
+                ),
+                None,
+            )
+            if selected is None:
                 return jsonify(error="Checkpoint indisponible."), 409
+            parent_runtime_recorded = selected["runtime_provenance_recorded"]
             with sqlite3.connect(database_path) as connection:
                 parent = connection.execute(
                     "SELECT config_sha256 FROM player_training_requests WHERE run_id=? AND owner=?",
@@ -291,6 +370,12 @@ def create_app(
         else:
             selected_config_sha256 = player_config_sha256(frozen_training_config)
         try:
+            if "player_config" in value and (
+                not isinstance(value["player_config"], dict)
+                or "opponent_pool" in value["player_config"]
+                or "self_play" in value["player_config"]
+            ):
+                return jsonify(error="Paramètres invalides."), 400
             player_config = (
                 None
                 if "player_config" not in value
@@ -307,6 +392,8 @@ def create_app(
                 parent_unit=value.get("parent_unit"),
                 parent_sha256=value.get("parent_sha256"),
                 player_config=player_config,
+                pool_selection=value.get("pool_selection"),
+                parent_runtime_recorded=parent_runtime_recorded,
             )
         except (RewardParseError, RewardTypeError) as error:
             return jsonify(
@@ -378,7 +465,9 @@ def create_app(
         with sqlite3.connect(database_path) as connection:
             row = connection.execute(
                 "SELECT agent_id,seed,units,status,scheduler_job,player_config_json,"
-                "player_config_sha256,settled_units FROM player_training_requests "
+                "player_config_sha256,settled_units,COALESCE(parent_unit,0),parent_run_id,"
+                "config_sha256 "
+                "FROM player_training_requests "
                 "WHERE run_id=? AND owner=?",
                 (run_id, owner),
             ).fetchone()
@@ -403,6 +492,20 @@ def create_app(
         except RequestConflict:
             return jsonify(error="Configuration de l’entraînement invalide."), 503
         detail["player_config"] = None if player_config is None else player_config.to_mapping()
+        from dinorl_engine.rl.orchestration.player_ppo import compatible_player_config_hash
+        from dinorl_engine.rl.training.config import PPOConfig
+        from dinorl_engine.rl.training.player_config import PlayerTrainingConfig
+        from dinorl_engine.standalone.checkpoint_evaluations import list_checkpoint_evaluations
+
+        effective = player_config
+        if (
+            effective is None
+            and frozen_training_config is not None
+            and compatible_player_config_hash(frozen_training_config, row[10])
+        ):
+            effective = PlayerTrainingConfig(frozen_training_config.reward_dsl, PPOConfig())
+        detail["effective_config"] = None if effective is None else effective.to_mapping()
+        detail["start_unit"], detail["parent_run_id"] = row[8], row[9]
         if row[4] is None and row[7] == 0:
             detail["status"] = "cancelled"
         if row[4] is not None:
@@ -414,6 +517,29 @@ def create_app(
             detail["phase"] = state.get("phase")
             detail["heartbeat_at"] = state.get("heartbeat_at")
             detail["reconciliation_pending"] = state.get("reconciliation_pending") == 1
+        last = row[8] + detail["validated_units"]
+        detail["last_unit"] = last
+        evaluations = list_checkpoint_evaluations(database_path, run_id=run_id)
+        last_evaluation = next((entry for entry in evaluations if entry["unit"] == last), None)
+        with sqlite3.connect(database_path) as connection:
+            final = connection.execute(
+                "SELECT checkpoint_sha256,report_json FROM player_final_evaluations WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        if final is not None and (
+            last_evaluation is None or last_evaluation["status"] != "completed"
+        ):
+            final_report = json.loads(final[1])
+            if final_report.get("unit") == last:
+                last_evaluation = {
+                    "unit": last,
+                    "status": "completed",
+                    "checkpoint_sha256": final[0],
+                    "evaluation": final_report.get("evaluation"),
+                }
+                evaluations.append(last_evaluation)
+        detail["last_evaluation"] = last_evaluation
+        detail["best_unit"] = best_unit(evaluations, base=row[8], last=last)
         return jsonify(detail)
 
     @app.get("/api/training")
@@ -423,14 +549,30 @@ def create_app(
         owner = session["user"] if beta else "local"
         with sqlite3.connect(database_path) as connection:
             rows = connection.execute(
-                "SELECT run_id,agent_id,seed,units,status,scheduler_job,settled_units "
-                "FROM player_training_requests WHERE owner=? ORDER BY rowid DESC LIMIT 100",
+                "SELECT r.run_id,r.agent_id,r.seed,r.units,r.status,r.scheduler_job,"
+                "r.settled_units,a.name,COALESCE(r.parent_unit,0),r.parent_run_id,r.budget_day "
+                "FROM player_training_requests r "
+                "LEFT JOIN player_agents a ON a.id=r.agent_id AND a.owner=r.owner "
+                "WHERE r.owner=? ORDER BY r.rowid DESC",
                 (owner,),
             ).fetchall()
         output = []
-        for run_id, agent_id, seed, units, state, job_id, settled_units in rows:
+        for (
+            run_id,
+            agent_id,
+            seed,
+            units,
+            state,
+            job_id,
+            settled_units,
+            agent_name,
+            start_unit,
+            parent_run_id,
+            budget_day,
+        ) in rows:
             validated = 0
             failure_code = None
+            can_cancel = state == "pending_dispatch" and settled_units is None
             reconciliation_pending = False
             phase = heartbeat_at = None
             if job_id is None and settled_units == 0:
@@ -443,10 +585,20 @@ def create_app(
                 failure_code = job.get("failure_code")
                 reconciliation_pending = job.get("reconciliation_pending") == 1
                 phase, heartbeat_at = job.get("phase"), job.get("heartbeat_at")
+                can_cancel = state in {
+                    "queued",
+                    "running",
+                    "evaluating",
+                } and not job.get("cancel_requested")
             output.append(
                 {
                     "run_id": run_id,
                     "agent_id": agent_id,
+                    "agent_name": agent_name,
+                    "start_unit": start_unit,
+                    "last_unit": start_unit + validated,
+                    "parent_run_id": parent_run_id,
+                    "date": budget_day,
                     "seed": seed,
                     "units": units,
                     "status": state,
@@ -455,6 +607,8 @@ def create_app(
                     "phase": phase,
                     "heartbeat_at": heartbeat_at,
                     "reconciliation_pending": reconciliation_pending,
+                    "can_cancel": can_cancel,
+                    "resume_ready": settled_units is not None and settled_units > 0,
                 }
             )
         return jsonify(output)
@@ -495,7 +649,9 @@ def create_app(
         return jsonify(status=state["status"])
 
     @app.get("/api/training/<run_id>/checkpoints")
-    def training_checkpoints(run_id: str):  # type: ignore[no-untyped-def]
+    def training_checkpoints(
+        run_id: str, *, selected_unit: int | None = None, catalog: bool = False
+    ):  # type: ignore[no-untyped-def]
         if (
             training is None
             or scheduler is None
@@ -509,7 +665,7 @@ def create_app(
         with sqlite3.connect(database_path) as connection:
             row = connection.execute(
                 "SELECT seed,units,scheduler_job,config_sha256,COALESCE(parent_unit,0),"
-                "player_config_json,player_config_sha256 "
+                "player_config_json,player_config_sha256,settled_units "
                 "FROM player_training_requests "
                 "WHERE run_id=? AND owner=?",
                 (run_id, owner),
@@ -528,6 +684,8 @@ def create_app(
         validated = state.get("validated_units")
         if type(validated) is not int or validated < 0:
             return jsonify(error="Statut indisponible."), 503
+        if catalog:
+            validated = min(validated, row[7] or 0)
         from dinorl_engine.rl.orchestration.player_ppo import player_metadata
         from dinorl_engine.rl.training.runner import (
             AtomicRecoveryStore,
@@ -557,24 +715,25 @@ def create_app(
             final_evaluation = connection.execute(
                 "SELECT checkpoint_sha256 FROM player_final_evaluations WHERE run_id=?", (run_id,)
             ).fetchone()
-            pins = dict(
-                connection.execute(
-                    "SELECT unit,checkpoint_sha256 FROM player_checkpoint_pins "
-                    "WHERE run_id=? AND owner=?",
-                    (run_id, owner),
-                ).fetchall()
-            )
-            best = connection.execute(
-                "SELECT unit,checkpoint_sha256 FROM player_best_checkpoints "
-                "WHERE run_id=? AND owner=?",
-                (run_id, owner),
-            ).fetchone()
         result = []
-        for unit in range(row[4] + 1, row[4] + validated + 1):
+        all_units = request.args.get("all") == "1"
+        units = (
+            range(row[4] + 1, row[4] + validated + 1)
+            if selected_unit is None
+            else (selected_unit,)
+            if row[4] < selected_unit <= row[4] + validated
+            else ()
+        )
+        for unit in units:
             final = unit == row[4] + validated and (
                 validated == row[1] or state["status"] in {"cancelled", "failed", "completed"}
             )
-            if unit % 5 and not final:
+            if selected_unit is None and not (catalog or all_units or unit % 5 == 0 or final):
+                continue
+            if catalog:
+                digest = checkpoint_catalog_digest(recovery_root / "units" / f"unit-{unit}", unit)
+                if digest is not None:
+                    result.append({"unit": unit, "sha256": digest})
                 continue
             assert recovery is not None
             record = recovery._read_record(recovery_root / "units" / f"unit-{unit}")
@@ -623,9 +782,11 @@ def create_app(
                     "sha256": record.files["model.zip"],
                     "evaluation_status": evaluation_status,
                     "training_metrics": training_metrics,
+                    "opponent_diagnostics": record.state.get("opponent_diagnostics"),
+                    "runtime_provenance_recorded": "runtime_provenance" in record.state,
                 }
             )
-        if row[4] == 0:
+        if row[4] == 0 and selected_unit is None and not catalog:
             try:
                 starter_hash = hashlib.sha256(
                     (frozen_training_config.starter_directory / "weights.safetensors").read_bytes()
@@ -649,61 +810,36 @@ def create_app(
             result.append(
                 {"unit": 0, "sha256": starter_hash, "kind": "starter", "evaluation_status": status}
             )
-        for item in result:
-            item_unit, digest = item["unit"], item["sha256"]
-            if (item_unit in pins and pins[item_unit] != digest) or (
-                best is not None and best[0] == item_unit and best[1] != digest
-            ):
-                return jsonify(error="Marque du checkpoint invalide."), 503
-            item["pinned"] = item_unit in pins
-            item["best"] = best is not None and best[0] == item_unit
         return jsonify(result)
 
-    @app.post("/api/training/<run_id>/checkpoints/<int:unit>/marks")
-    def mark_checkpoint(run_id: str, unit: int):  # type: ignore[no-untyped-def]
-        if training is None:
+    @app.get("/api/agents/<agent_id>/checkpoints")
+    def agent_checkpoints(agent_id: str):  # type: ignore[no-untyped-def]
+        if training is None or scheduler is None:
             return jsonify(error="Checkpoints indisponibles."), 503
-        value = request.get_json(silent=True)
-        if (
-            not isinstance(value, dict)
-            or set(value) != {"pinned", "best"}
-            or any(type(value[key]) is not bool for key in ("pinned", "best"))
-        ):
-            return jsonify(error="Marques invalides."), 400
-        response = training_checkpoints(run_id)
-        if not hasattr(response, "get_json") or response.status_code != 200:
-            return jsonify(error="Checkpoint indisponible."), 409
-        checkpoint = next((item for item in response.get_json() if item["unit"] == unit), None)
-        if checkpoint is None:
-            return jsonify(error="Checkpoint indisponible."), 409
-        owner, digest = session["user"] if beta else "local", checkpoint["sha256"]
+        owner = session["user"] if beta else "local"
         with sqlite3.connect(database_path) as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            if value["pinned"]:
+            if (
                 connection.execute(
-                    "INSERT INTO player_checkpoint_pins VALUES (?,?,?,?) "
-                    "ON CONFLICT(run_id,unit) DO UPDATE SET owner=excluded.owner,"
-                    "checkpoint_sha256=excluded.checkpoint_sha256",
-                    (run_id, unit, owner, digest),
-                )
-            else:
-                connection.execute(
-                    "DELETE FROM player_checkpoint_pins WHERE run_id=? AND unit=? AND owner=?",
-                    (run_id, unit, owner),
-                )
-            if value["best"]:
-                connection.execute(
-                    "INSERT INTO player_best_checkpoints VALUES (?,?,?,?) "
-                    "ON CONFLICT(run_id) DO UPDATE SET owner=excluded.owner,unit=excluded.unit,"
-                    "checkpoint_sha256=excluded.checkpoint_sha256",
-                    (run_id, owner, unit, digest),
-                )
-            else:
-                connection.execute(
-                    "DELETE FROM player_best_checkpoints WHERE run_id=? AND unit=? AND owner=?",
-                    (run_id, unit, owner),
-                )
-        return jsonify(pinned=value["pinned"], best=value["best"])
+                    "SELECT 1 FROM player_agents WHERE id=? AND owner=?", (agent_id, owner)
+                ).fetchone()
+                is None
+            ):
+                return jsonify(error="Agent introuvable."), 404
+            rows = connection.execute(
+                "SELECT run_id,budget_day,seed FROM player_training_requests "
+                "WHERE agent_id=? AND owner=? AND settled_units>0 ORDER BY rowid DESC",
+                (agent_id, owner),
+            ).fetchall()
+        groups = []
+        for run_id, date, seed in rows:
+            response = training_checkpoints(run_id, catalog=True)
+            if hasattr(response, "get_json") and response.status_code == 200:
+                checkpoints = response.get_json()
+                if checkpoints:
+                    groups.append(
+                        dict(run_id=run_id, date=date, seed=seed, checkpoints=checkpoints)
+                    )
+        return jsonify(groups)
 
     @app.get("/api/training/<run_id>/checkpoint-evaluations")
     def checkpoint_evaluations(run_id: str):  # type: ignore[no-untyped-def]
@@ -745,6 +881,7 @@ def create_app(
     def publication_evaluation(run_id: str, unit: int):  # type: ignore[no-untyped-def]
         from dinorl_engine.standalone.publication import (
             PublicationConflict,
+            publication_candidate,
             request_publication_evaluation,
         )
         from dinorl_engine.standalone.training_requests import RequestConflict
@@ -800,56 +937,59 @@ def create_app(
                 "WHERE run_id=? AND unit=? AND owner=?",
                 (run_id, unit, owner),
             ).fetchone()
-        if row is None:
-            return jsonify(status="not_evaluated")
-        return jsonify(
-            status=row[0], attempts=row[1], report=None if row[2] is None else json.loads(row[2])
-        )
-
-    @app.post("/api/training/<run_id>/checkpoints/<int:unit>/snapshots")
-    def submit_snapshot(run_id: str, unit: int):  # type: ignore[no-untyped-def]
-        from dinorl_engine.standalone.publication import PublicationConflict, request_snapshot
-        from dinorl_engine.standalone.training_requests import RequestConflict
-
-        if (
-            training is None
-            or scheduler is None
-            or frozen_training_config is None
-            or training_root is None
-        ):
-            return jsonify(error="Publication indisponible."), 503
-        owner = session["user"] if beta else "local"
-        with sqlite3.connect(database_path) as connection:
-            exists = connection.execute(
-                "SELECT 1 FROM player_training_requests WHERE run_id=? AND owner=?", (run_id, owner)
+            snapshot = connection.execute(
+                "SELECT snapshot_id,status FROM player_snapshot_requests "
+                "WHERE run_id=? AND unit=? AND owner=? "
+                "ORDER BY (status='completed') DESC, rowid DESC LIMIT 1",
+                (run_id, unit, owner),
             ).fetchone()
-        if exists is None:
-            return jsonify(error="Entraînement introuvable."), 404
-        try:
-            snapshot_id = request_snapshot(
-                requests=training,
-                scheduler=scheduler,
-                root=training_root,
-                config=frozen_training_config,
-                owner=owner,
-                run_id=run_id,
-                unit=unit,
-                key=request.headers.get("Idempotency-Key", ""),
+            other_pending = connection.execute(
+                "SELECT 1 FROM player_publication_evaluations WHERE owner=? AND status='pending'",
+                (owner,),
+            ).fetchone()
+        if row is not None:
+            return jsonify(
+                status=row[0],
+                attempts=row[1],
+                report=None if row[2] is None else json.loads(row[2]),
+                can_request=False,
+                snapshot=dict(id=snapshot[0], status=snapshot[1]) if snapshot is not None else None,
             )
-        except (PublicationConflict, RequestConflict, ValueError):
-            return jsonify(error="Publication impossible : évaluation ou checkpoint invalide."), 409
-        except OSError:
-            return jsonify(error="Checkpoint temporairement indisponible."), 503
-        with sqlite3.connect(database_path) as connection:
-            status = connection.execute(
-                "SELECT status FROM player_snapshot_requests WHERE snapshot_id=? AND owner=?",
-                (snapshot_id, owner),
-            ).fetchone()
-        if status is None:
-            return jsonify(error="Publication indisponible."), 503
-        return jsonify(snapshot_id=snapshot_id, status=status[0]), 202 if status[
-            0
-        ] == "pending" else 200
+        if other_pending is not None:
+            return jsonify(
+                status="not_evaluated",
+                can_request=False,
+                reason="Une autre évaluation de publication est déjà en cours pour ce compte.",
+            )
+        try:
+            runtime = training.runtime_provenance(run_id, verify_current=True)
+            if runtime is None or runtime.get("lineage_verified") is not True:
+                raise RequestConflict("publication requires verified runtime")
+        except RequestConflict:
+            reason = "La provenance du checkpoint ne permet pas de demander sa publication."
+        else:
+            try:
+                candidate = publication_candidate(
+                    requests=training,
+                    scheduler=scheduler,
+                    root=training_root,
+                    config=frozen_training_config,
+                    owner=owner,
+                    run_id=run_id,
+                    unit=unit,
+                )
+            except (PublicationConflict, ValueError, OSError):
+                reason = "Le checkpoint n’est pas encore disponible ou sa provenance a changé."
+            else:
+                if candidate["status"] == "candidate":
+                    return jsonify(status="not_evaluated", can_request=True)
+                reason = (
+                    "Deux diagnostics consécutifs doivent être disponibles."
+                    if candidate["status"] == "not_evaluated"
+                    else "Les deux diagnostics consécutifs doivent réussir, dont le seuil de 90 % "
+                    "contre random-legal-v1 et les critères contre les bots scriptés."
+                )
+        return jsonify(status="not_evaluated", can_request=False, reason=reason)
 
     @app.get("/api/snapshots")
     def player_snapshots():  # type: ignore[no-untyped-def]
@@ -929,10 +1069,35 @@ def create_app(
                 "WHERE owner=? ORDER BY rowid DESC",
                 (owner,),
             ).fetchall()
+            published = {}
+            publication_status = {}
+            if pvp_enabled:
+                for agent_id, unit, status in connection.execute(
+                    "SELECT agent_id,unit,status FROM pvp_publications "
+                    "WHERE owner=? ORDER BY rowid",
+                    (owner,),
+                ):
+                    publication_status[agent_id] = status
+                    if status == "published":
+                        published[agent_id] = unit
+            elif training is not None:
+                for agent_id, unit in connection.execute(
+                    "SELECT r.agent_id,s.unit FROM player_snapshot_requests s "
+                    "JOIN player_training_requests r ON r.run_id=s.run_id AND r.owner=s.owner "
+                    "WHERE s.owner=? AND s.status='completed' ORDER BY s.rowid",
+                    (owner,),
+                ):
+                    published[agent_id] = unit
         return jsonify(
             [
                 {
                     "id": row[0],
+                    "published_unit": published.get(row[0]),
+                    **(
+                        {"publication_status": publication_status.get(row[0])}
+                        if pvp_enabled
+                        else {}
+                    ),
                     "name": row[1],
                     "starter_sha256": row[2],
                     "created_at": row[3],
@@ -1000,9 +1165,11 @@ def create_app(
             "seed",
         }:
             return jsonify(error="Paramètres invalides."), 400
-        if not isinstance(value["run_id"], str):
+        if not isinstance(value["run_id"], str) or type(value["unit"]) is not int:
             return jsonify(error="Paramètres invalides."), 400
-        checkpoints = training_checkpoints(value["run_id"])
+        checkpoints = training_checkpoints(
+            value["run_id"], selected_unit=value["unit"] if value["unit"] != 0 else None
+        )
         if (
             not hasattr(checkpoints, "get_json")
             or checkpoints.status_code != 200
@@ -1069,15 +1236,31 @@ def create_app(
     def private_match_list():  # type: ignore[no-untyped-def]
         owner = session["user"] if beta else "local"
         with sqlite3.connect(database_path) as connection:
+            agent_column, agent_join = "NULL", ""
+            if training is not None:
+                agent_column = "a.name"
+                agent_join = (
+                    "LEFT JOIN player_training_requests r ON r.run_id=p.run_id AND r.owner=p.owner "
+                    "LEFT JOIN player_agents a ON a.id=r.agent_id AND a.owner=p.owner "
+                )
             rows = connection.execute(
-                "SELECT p.id,j.status,p.run_id,p.unit,p.opponent,p.snapshot_id "
+                f"SELECT p.id,j.status,p.run_id,p.unit,p.opponent,p.snapshot_id,{agent_column} "
                 "FROM private_matches p "
-                "JOIN jobs j ON j.id=p.id WHERE p.owner=? ORDER BY p.rowid DESC LIMIT 100",
+                f"JOIN jobs j ON j.id=p.id {agent_join}"
+                "WHERE p.owner=? ORDER BY p.rowid DESC LIMIT 100",
                 (owner,),
             ).fetchall()
         return jsonify(
             [
-                dict(id=r[0], status=r[1], run_id=r[2], unit=r[3], opponent=r[4], snapshot_id=r[5])
+                dict(
+                    id=r[0],
+                    status=r[1],
+                    run_id=r[2],
+                    unit=r[3],
+                    opponent=r[4],
+                    snapshot_id=r[5],
+                    agent_name=r[6],
+                )
                 for r in rows
             ]
         )
@@ -1196,14 +1379,23 @@ def create_app(
                     len(replay_bytes),
                 ),
             )
-        return jsonify(id=match_id, result=outcome.summary(), replay=outcome.replay)
+        return jsonify(
+            id=match_id,
+            result=outcome.summary(),
+            replay=outcome.replay,
+            participants={side: {"name": value[side.lower()]} for side in ("A", "B")},
+        )
 
     @app.get("/api/matches")
     def history():  # type: ignore[no-untyped-def]
+        fields = (
+            "m.id, m.created_at, m.result, "
+            "CASE WHEN json_valid(m.replay) THEN json_extract(m.replay, '$.controllers') END"
+        )
         with sqlite3.connect(database_path) as connection:
             if beta:
                 rows = connection.execute(
-                    "SELECT m.id, m.created_at, m.result FROM matches m "
+                    f"SELECT {fields} FROM matches m "
                     "WHERE EXISTS (SELECT 1 FROM jobs j WHERE j.id=m.id AND j.owner=?) "
                     "OR EXISTS (SELECT 1 FROM official_rounds r "
                     "JOIN jobs j ON j.id=r.confrontation_id "
@@ -1212,18 +1404,61 @@ def create_app(
                     (session["user"], session["user"]),
                 ).fetchall()
             else:
+                exclusions = [
+                    f"id NOT IN (SELECT match_id FROM {table})"
+                    for table in ("pvp_rounds", "arena_rounds")
+                    if connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+                    ).fetchone()
+                ]
+                exclusion = "WHERE " + " AND ".join(exclusions) if exclusions else ""
                 rows = connection.execute(
-                    "SELECT id, created_at, result FROM matches ORDER BY rowid DESC LIMIT 100"
+                    f"SELECT {fields} FROM matches m {exclusion} ORDER BY m.rowid DESC LIMIT 100"
                 ).fetchall()
-        return jsonify(
-            [{"id": row[0], "created_at": row[1], "result": json.loads(row[2])} for row in rows]
-        )
+            history = []
+            for match_id, created, raw_result, controllers in rows:
+                result = json.loads(raw_result)
+                item = {"id": match_id, "created_at": created, "result": result}
+                if "bot_id" not in result:
+                    item["participants"] = replay_participants(
+                        connection, match_id, {"controllers": json.loads(controllers or "null")}
+                    )
+                history.append(item)
+            if pvp_enabled:
+                history.extend(
+                    dict(duel, kind="pvp")
+                    for duel in pvp_matches.history(connection, session["user"], public=False)
+                )
+                history.extend(
+                    dict(duel, kind="arena")
+                    for duel in arena.history(connection, session["user"], public=False)
+                )
+                history.sort(key=lambda item: str(item["created_at"]), reverse=True)
+                history = history[:100]
+        return jsonify(history)
 
     @app.get("/api/matches/<match_id>")
     def get_match(match_id: str):  # type: ignore[no-untyped-def]
         with sqlite3.connect(database_path) as connection:
+            if not beta and any(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+                ).fetchone()
+                and connection.execute(
+                    f"SELECT 1 FROM {table} WHERE match_id=?", (match_id,)
+                ).fetchone()
+                for table in ("pvp_rounds", "arena_rounds")
+            ):
+                return jsonify(error="Combat introuvable."), 404
+            pvp_participants = (
+                pvp_matches.get_round_participants(connection, match_id)
+                or arena.round_participants(connection, match_id)
+                if pvp_enabled
+                else None
+            )
             if (
                 beta
+                and pvp_participants is None
                 and connection.execute(
                     "SELECT 1 FROM jobs WHERE id=? AND owner=? AND status='completed' "
                     "UNION ALL SELECT 1 FROM official_rounds r "
@@ -1239,12 +1474,31 @@ def create_app(
                 "FROM matches WHERE id = ?",
                 (match_id,),
             ).fetchone()
-        if row is None:
-            return jsonify(error="Combat introuvable."), 404
+            if row is None:
+                return jsonify(error="Combat introuvable."), 404
+            replay = json.loads(row[1]) if row[1] is not None else None
+            participants = pvp_participants or replay_participants(connection, match_id, replay)
+            result = json.loads(row[0])
+            if "bot_id" in result:
+                participants = {
+                    "A": {
+                        "name": result["bot_name"],
+                        "version_id": result["version_id"],
+                        "bot_id": result["bot_id"],
+                    },
+                    "B": {"name": result["opponent"]},
+                }
+                if result.get("opponent_version_id"):
+                    participants["B"] = {
+                        "name": result["opponent_name"],
+                        "version_id": result["opponent_version_id"],
+                        "bot_id": result["opponent"],
+                    }
         return jsonify(
             id=match_id,
-            result=json.loads(row[0]),
-            replay=json.loads(row[1]) if row[1] is not None else None,
+            result=result,
+            replay=replay,
+            participants=participants,
             replay_sha256=row[2],
             replay_size=row[3],
             replay_purged_at=row[4],

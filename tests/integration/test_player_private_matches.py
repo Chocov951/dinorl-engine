@@ -228,23 +228,8 @@ def test_private_match_uses_owned_checkpoint_and_survives_retry(
     assert checkpoint["training_metrics"]["learner_transitions"] == 2048
     assert checkpoint["training_metrics"]["diagnostics"]["entropy_loss"] == -0.4
     marks_url = f"/api/training/{run}/checkpoints/{checkpoint['unit']}/marks"
-    assert (
-        alice.post(marks_url, json={"pinned": True, "best": True}, headers=headers).status_code
-        == 200
-    )
-    marked = alice.get(f"/api/training/{run}/checkpoints").json[0]
-    assert marked["pinned"] is True and marked["best"] is True
-    assert (
-        alice.post(
-            f"/api/training/{run}/checkpoints/0/marks",
-            json={"pinned": False, "best": True},
-            headers=headers,
-        ).status_code
-        == 200
-    )
-    checkpoints = alice.get(f"/api/training/{run}/checkpoints").json
-    assert checkpoints[0]["pinned"] is True and checkpoints[0]["best"] is False
-    assert checkpoints[1]["unit"] == 0 and checkpoints[1]["best"] is True
+    assert alice.post(marks_url, json={"best": True}, headers=headers).status_code == 404
+    assert "best" not in checkpoint
     payload = {
         "run_id": run,
         "unit": checkpoint["unit"],
@@ -261,18 +246,6 @@ def test_private_match_uses_owned_checkpoint_and_survives_retry(
     bob_token = bob.post(
         "/login", json={"username": "bob", "password": "mot-de-passe-solide"}
     ).json["csrf"]
-    assert (
-        bob.post(
-            marks_url, json={"pinned": False, "best": False}, headers={"X-CSRF-Token": bob_token}
-        ).status_code
-        == 409
-    )
-    assert (
-        alice.post(marks_url, json={"pinned": False, "best": False}, headers=headers).status_code
-        == 200
-    )
-    unmarked = alice.get(f"/api/training/{run}/checkpoints").json[0]
-    assert unmarked["pinned"] is False and unmarked["best"] is False
     assert (
         bob.post(
             "/api/private-matches",
@@ -302,7 +275,13 @@ def test_private_match_uses_owned_checkpoint_and_survives_retry(
     assert process_one(requests, scheduler, root=root, config=config) is None
     assert calls == [1]
     assert alice.get(f"/api/private-matches/{match_id}").json["status"] == "completed"
-    assert alice.get(f"/api/matches/{match_id}").json["result"]["winner"] == "A"
+    replay = alice.get(f"/api/matches/{match_id}").json
+    assert replay["result"]["winner"] == "A"
+    match, *_ = alice.get("/api/private-matches").json
+    assert match["agent_name"] == replay["participants"]["A"]["name"]
+    assert match["agent_name"] == agent["name"]
+    assert replay["participants"]["A"] == {"name": agent["name"], "player": "alice", "unit": 1}
+    assert replay["participants"]["B"] == {"name": "aggressive-v1"}
     assert bob.get(f"/api/matches/{match_id}").status_code == 404
     headers["Idempotency-Key"] = "tamper"
     second = alice.post("/api/private-matches", json=payload, headers=headers).json["id"]

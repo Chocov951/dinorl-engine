@@ -8,6 +8,7 @@ from collections.abc import Callable
 from contextlib import suppress
 
 from dinorl_engine.rl.orchestration.database import JobStatus, OrchestrationStore
+from dinorl_engine.rl.rewards.decision_controller import DecisionBotError
 
 __all__ = ["SingleWorker"]
 _ACTIVITY_INTERVAL_SECONDS = 30.0
@@ -66,6 +67,9 @@ class SingleWorker:
                 reporter.join()
         except CancelAtBoundary:
             self._store._cancel_running_at_boundary(job_id)
+            return job_id
+        except DecisionBotError as error:
+            self._store.reward_failure(job_id, error.failure_code)
             return job_id
         except RewardRuntimeError as error:
             self._store.reward_failure(job_id, error.code)

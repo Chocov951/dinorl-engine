@@ -1,4 +1,4 @@
-"""Explicit player snapshots: real safe export with synthetic evidence and no games."""
+"""Automatic player snapshots with synthetic evidence and real safe export."""
 
 import json
 import shutil
@@ -11,7 +11,6 @@ import pytest
 from dinorl_engine.rl.artifacts.snapshots import load_published_policy
 from dinorl_engine.rl.env.single_agent import DinoRLSingleAgentEnv
 from dinorl_engine.rl.evaluation.player_publication import (
-    assess_player_publication,
     deterministic_candidate,
 )
 from dinorl_engine.rl.orchestration.database import OrchestrationStore
@@ -20,8 +19,9 @@ from dinorl_engine.rl.s6_config import S6Config
 from dinorl_engine.rl.training.unit import create_maskable_ppo
 from dinorl_engine.standalone.publication import (
     PublicationConflict,
+    process_publication_evaluation,
     process_snapshot_request,
-    request_snapshot,
+    request_publication_evaluation,
 )
 from dinorl_engine.standalone.training_requests import TrainingRequests
 
@@ -75,7 +75,7 @@ def test_snapshot_lineage_reads_owned_frozen_parent(tmp_path: Path) -> None:
         _checkpoint_lineage(requests, owner="bob", run_id=run)
 
 
-def test_explicit_snapshot_is_safe_owner_bound_and_idempotent(
+def test_automatic_snapshot_is_safe_owner_bound_and_idempotent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -108,68 +108,48 @@ def test_explicit_snapshot_is_safe_owner_bound_and_idempotent(
             else (_ for _ in ()).throw(PublicationConflict("owner"))
         ),
     )
-    stochastic = suite("publication", 400, 400)
-    gate = assess_player_publication(
-        candidate["previous_scores"], candidate["current_scores"], stochastic["scores"]
-    )  # type: ignore[arg-type]
-    report = {
-        "format": "player-publication-evaluation-v3",
-        "run_id": run_id,
-        "unit": 5,
-        "owner": "alice",
-        "checkpoint_sha256": "b" * 64,
-        "config_sha256": config.sha256,
-        "evaluation_seed": config.evaluation_seed,
-        "candidate": candidate,
-        "stochastic": stochastic,
-        "stochastic_extension": None,
-        "gate": gate,
-    }
-    from dinorl_engine.rl.training.provenance import capture_runtime_provenance, provenance_sha256
+    from dinorl_engine.rl.training.provenance import capture_runtime_provenance
 
     runtime = capture_runtime_provenance()
-    report.update(
-        runtime_provenance=runtime,
-        runtime_provenance_sha256=provenance_sha256(runtime),
-        lineage_verified=True,
-    )
     monkeypatch.setattr(
         requests,
         "runtime_provenance",
         lambda *args, **kwargs: {**runtime, "lineage_verified": True},
     )
-    with sqlite3.connect(requests.path) as db:
-        db.execute(
-            "INSERT INTO player_publication_evaluations "
-            "(run_id,unit,owner,checkpoint_sha256,candidate_json,status,report_json) "
-            "VALUES (?,?,?,?,?,'completed',?)",
-            (
-                run_id,
-                5,
-                "alice",
-                "b" * 64,
-                json.dumps(candidate, sort_keys=True, separators=(",", ":")),
-                json.dumps(report),
-            ),
-        )
     common = dict(requests=requests, scheduler=scheduler, root=tmp_path / "runs", config=config)
-    altered = dict(report, evaluation_seed=config.evaluation_seed + 1)
+    request_publication_evaluation(owner="alice", run_id=run_id, unit=5, **common)
+    assert (
+        process_publication_evaluation(
+            **common, evaluate=lambda path, seed, count: suite("publication", count * 2, count * 2)
+        )
+        == run_id
+    )
     with sqlite3.connect(requests.path) as db:
+        ((snapshot_id, status),) = db.execute(
+            "SELECT snapshot_id,status FROM player_snapshot_requests WHERE owner='alice'"
+        ).fetchall()
+        assert status == "pending"
+        (original,) = db.execute(
+            "SELECT report_json FROM player_publication_evaluations"
+        ).fetchone()
+        altered = dict(json.loads(original), evaluation_seed=config.evaluation_seed + 1)
         db.execute(
             "UPDATE player_publication_evaluations SET report_json=?", (json.dumps(altered),)
         )
-    with pytest.raises(PublicationConflict):
-        request_snapshot(owner="alice", run_id=run_id, unit=5, key="key", **common)
-    with sqlite3.connect(requests.path) as db:
-        db.execute("UPDATE player_publication_evaluations SET report_json=?", (json.dumps(report),))
-    snapshot_id = request_snapshot(owner="alice", run_id=run_id, unit=5, key="key", **common)
+
     assert (
-        request_snapshot(owner="alice", run_id=run_id, unit=5, key="key", **common) == snapshot_id
+        process_snapshot_request(
+            **common,
+            load_policy=lambda *args: pytest.fail("tampered evaluation must not load a policy"),
+        )
+        == snapshot_id
     )
-    with pytest.raises(PublicationConflict):
-        request_snapshot(owner="alice", run_id=run_id, unit=5, key="different", **common)
-    with pytest.raises(PublicationConflict):
-        request_snapshot(owner="bob", run_id=run_id, unit=5, key="key", **common)
+    with sqlite3.connect(requests.path) as db:
+        assert db.execute("SELECT status,attempts FROM player_snapshot_requests").fetchone() == (
+            "pending",
+            1,
+        )
+        db.execute("UPDATE player_publication_evaluations SET report_json=?", (original,))
     env = DinoRLSingleAgentEnv(seed=20)
     model = create_maskable_ppo(env, seed=20, architecture=LocalMLPV2Architecture.COMPACT)
     try:
@@ -264,4 +244,25 @@ def test_explicit_snapshot_is_safe_owner_bound_and_idempotent(
     with sqlite3.connect(requests.path) as db:
         assert db.execute("SELECT status FROM player_snapshot_requests").fetchone() == (
             "completed",
+        )
+        db.execute("CREATE TABLE player_agents(id TEXT PRIMARY KEY, owner TEXT NOT NULL)")
+        db.execute("INSERT INTO player_agents VALUES ('agent','alice')")
+        db.execute(
+            "INSERT INTO player_training_requests "
+            "(run_id,owner,agent_id,seed,units,request_key,budget_day,status) "
+            "VALUES (?,'alice','agent',20,5,'legacy','2026-01-01','dispatched')",
+            (run_id,),
+        )
+    from dinorl_engine.standalone.pvp_publications import Publications, initialize
+
+    initialize(requests.path)
+    publications = Publications(requests, scheduler, tmp_path / "runs", config)
+    assert publications.import_legacy() == snapshot_id
+    assert publications.import_legacy() is None
+    with sqlite3.connect(requests.path) as db:
+        assert db.execute("SELECT id,owner,unit,status FROM pvp_publications").fetchone() == (
+            snapshot_id,
+            "alice",
+            5,
+            "published",
         )

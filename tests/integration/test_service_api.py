@@ -2,7 +2,12 @@
 
 from flask import Flask
 
-from dinorl_engine.core.constants import ENGINE_VERSION, MAP_ID, PROTOCOL_VERSION, RULES_VERSION
+from dinorl_engine.core.constants import (
+    ENGINE_VERSION,
+    MAP_ID,
+    PROTOCOL_VERSION,
+    SUPPORTED_RULES_VERSIONS,
+)
 from dinorl_engine.service.api import create_app
 
 
@@ -17,7 +22,7 @@ def test_health_returns_the_exact_public_service_description() -> None:
         "status": "ok",
         "engine_version": ENGINE_VERSION,
         "protocol_versions": [PROTOCOL_VERSION],
-        "rules_versions": [RULES_VERSION],
+        "rules_versions": list(SUPPORTED_RULES_VERSIONS),
         "maps": [MAP_ID],
     }
 

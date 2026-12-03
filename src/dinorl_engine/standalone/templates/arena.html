@@ -1,0 +1,19 @@
+<section id="view-arena" aria-labelledby="arena-title" data-player="{{ username }}" hidden>
+  <h2 id="arena-title">Arène</h2>
+  <section class="pvp-results" aria-labelledby="arena-master-title">
+    <h3 id="arena-master-title">Maître de l’arène</h3>
+    <p id="arena-master">Chargement du titre…</p>
+    <p id="arena-duration" hidden></p>
+    <p id="arena-defenses" hidden></p>
+  </section>
+  <p>Un défi joue trois aller-retours sur trois seeds tirées au sort. Le titre change uniquement si le challenger marque plus de points que le maître.</p>
+  <form id="arena-form">
+    <label>Ta publication <select id="arena-publication" required></select></label>
+    <button id="arena-submit" type="submit" disabled>Défier le maître</button>
+  </form>
+  <p id="arena-eligibility"></p>
+  <p id="arena-feedback" role="status"></p>
+  <ul id="arena-active" aria-label="Tes défis en attente ou échoués"></ul>
+  <h3>Derniers défis</h3>
+  <ul id="arena-results"></ul>
+</section>

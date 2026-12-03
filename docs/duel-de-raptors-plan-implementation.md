@@ -3,7 +3,9 @@
 > **Statut : prêt à implémenter**  
 > **Périmètre : moteur de jeu, service HTTP, intégration MyBlog et lecteur de replay**  
 > **Méthode : test-driven development**  
-> **Hors périmètre : entraînement RL, algorithmes RL, PvE, activation du PvP et de l’arène**
+> **Périmètre historique du MVP moteur** — La bêta standalone active le PvP
+> et l’arène selon les sections 15.2 et 15.3 de la spécification RL. Les
+> exclusions historiques restent applicables au MVP MyBlog.
 
 ## 1. Objet du document
 
@@ -641,7 +643,7 @@ Le masque est calculé à partir de l’état courant.
 | Déplacement | destination interne, non murale, non occupée ; PM suffisants ; 2 PM si la case de départ est de boue |
 | `BITE` | action principale disponible ; adversaire adjacent ; ≥ 1 PM ; ≥ 2 endurance |
 | `SHOVE` | action principale disponible ; adversaire adjacent ; ≥ 1 PM ; ≥ 1 endurance |
-| `FEED` | action principale disponible ; carcasse active sous le raptor ; ≥ 2 endurance |
+| `FEED` | action principale disponible ; carcasse active sous le raptor ; ≥ 1 endurance avec les règles 1.1.0 (≥ 2 en 1.0.0) |
 | `REST` | action principale disponible ; aucun déplacement volontaire pendant le tour |
 | `END_TURN` | toujours légal tant que la partie n’est pas terminale |
 
@@ -788,7 +790,7 @@ Réponse `200` :
   "status": "ok",
   "engine_version": "0.1.0",
   "protocol_versions": ["1.0.0"],
-  "rules_versions": ["1.0.0"],
+  "rules_versions": ["1.0.0", "1.1.0"],
   "maps": ["arena_mvp_v1"]
 }
 ```
@@ -818,7 +820,9 @@ Requête :
 }
 ```
 
-Le client ne peut pas fournir les PV, l’endurance, les PM, la limite de manches ou la grille.
+Le client choisit la version de règles. La version `1.1.0` applique le coût de 1 point d’endurance pour `FEED`.
+L’exemple utilise `1.0.0` avec le coût historique de 2. Le client ne peut pas fournir les PV, l’endurance,
+les PM, la limite de manches ou la grille.
 
 Réponse `200` :
 

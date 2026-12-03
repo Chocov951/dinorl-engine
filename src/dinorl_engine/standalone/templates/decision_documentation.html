@@ -1,0 +1,112 @@
+<details class="reward-documentation">
+<summary>Programmation des bots d’entraînement</summary>
+<h3>Profil de décision V1</h3>
+<p>Le moteur appelle <code>fn choose(s: Decision) -&gt; ActionKind</code> une fois par décision, avant l’action.
+<strong><code>Decision</code> désigne l’état observable au moment où le bot doit choisir son action.</strong>
+Cet état est présenté du point de vue du bot actif. <code>self</code> désigne ce bot
+et <code>opponent</code> son adversaire. Une même situation et un même masque d’actions légales donnent
+la même réponse. Chaque appel repart sans mémoire.</p>
+<pre><code class="decision-example">fn attack(s: Decision) -&gt; ActionKind {
+    if is_legal(s, BITE) { return BITE; }
+    return END_TURN;
+}
+
+fn choose(s: Decision) -&gt; ActionKind {
+    if is_legal(s, FEED) { return FEED; }
+    let adjacent: Bool = is_adjacent(s.self.position, s.opponent.position);
+    if adjacent { return attack(s); }
+    if is_legal(s, MOVE_NORTH) { return MOVE_NORTH; }
+    return END_TURN;
+}</code></pre>
+<p>Les neuf actions sont <code>MOVE_NORTH</code>, <code>MOVE_EAST</code>, <code>MOVE_SOUTH</code>, <code>MOVE_WEST</code>, <code>BITE</code>, <code>SHOVE</code>, <code>FEED</code>, <code>REST</code> et <code>END_TURN</code>. Les déplacements suivent le repère du plateau, y compris pour le raptor B. Le nord diminue la ligne et l’est augmente la colonne.</p>
+<h3>État public avant l’action</h3>
+<p>Chaque lecture part du paramètre <code>s</code> et accède directement à l’état courant.
+Utilisez <code>s.self.position</code> pour la position du bot et <code>s.opponent.position</code> pour celle
+de l’adversaire. Vous pouvez choisir un autre nom de paramètre. Avec <code>etat: Decision</code>,
+écrivez par exemple <code>etat.opponent.position</code>.</p>
+<table>
+<thead><tr><th>Champs</th><th>Type</th><th>Signification</th></tr></thead>
+<tbody>
+<tr><td><code>s.self.position</code>, <code>s.opponent.position</code></td><td>Position</td><td>Case du raptor.</td></tr>
+<tr><td><code>s.self.hp</code>, <code>s.opponent.hp</code></td><td>Number</td><td>Points de vie.</td></tr>
+<tr><td><code>s.self.endurance</code>, <code>s.opponent.endurance</code></td><td>Number</td><td>Réserve d’endurance.</td></tr>
+<tr><td><code>s.self.carcass_score</code>, <code>s.opponent.carcass_score</code></td><td>Number</td><td>Points de carcasse acquis.</td></tr>
+<tr><td><code>s.self.movement_points</code></td><td>Number</td><td>Points de mouvement restants.</td></tr>
+<tr><td><code>s.self.main_action_available</code>, <code>s.self.voluntary_move_done</code></td><td>Bool</td><td>Disponibilité de l’action principale et réalisation d’un déplacement volontaire durant le tour.</td></tr>
+<tr><td><code>s.opponent.consumption_pending</code>, <code>s.opponent.rest_pending</code></td><td>Bool</td><td>Consommation et repos adverses en attente.</td></tr>
+<tr><td><code>s.round</code>, <code>s.turn</code></td><td>Number</td><td>Manche et tour individuel.</td></tr>
+<tr><td><code>s.active_actor</code>, <code>s.initiative</code></td><td>Actor</td><td>Joueur actif et joueur ayant l’initiative du combat. Les constantes sont <code>SELF</code> et <code>OPPONENT</code>.</td></tr>
+<tr><td><code>s.carcasses.carcass_left_a</code>, <code>s.carcasses.carcass_center</code>, <code>s.carcasses.carcass_left_b</code></td><td>Champs imbriqués</td><td>Pour chacune, <code>.position</code> est de type Position, <code>.available</code> est de type Bool et <code>.reactivation_delay</code> indique le délai en tours individuels, ou 0 en l’absence de délai.</td></tr>
+</tbody>
+</table>
+<h3>Fonctions intégrées</h3>
+<ul>
+<li><code>is_legal(Decision, ActionKind) -&gt; Bool</code> consulte le masque de l’action au moment de la décision.</li>
+<li><code>min(Number, Number)</code>, <code>max(Number, Number)</code>, <code>abs(Number)</code> et <code>clamp(Number, Number, Number)</code> renvoient un Number. Les arguments de <code>clamp</code> sont la valeur, le minimum puis le maximum.</li>
+<li><code>manhattan(Position, Position) -&gt; Number</code> donne la distance orthogonale. <code>is_adjacent(Position, Position) -&gt; Bool</code> vérifie qu’elle vaut un.</li>
+<li><code>path_steps(Position, Position) -&gt; Number</code> donne le nombre minimal de pas en tenant compte des murs. <code>movement_cost(Position, Position) -&gt; Number</code> minimise les points de mouvement, en comptant deux points pour partir d’une case de boue et un sinon. La recherche ignore l’occupation par les raptors. Une destination inaccessible produit une erreur.</li>
+<li><code>tile_at(Position) -&gt; TileKind</code> retourne <code>EMPTY</code>, <code>WALL</code>, <code>MUD</code> ou <code>CARCASS</code> selon le terrain fixe. L’état d’une carcasse se lit dans <code>s.carcasses</code>.</li>
+</ul>
+<h3>Construire une position et se déplacer vers une cible</h3>
+<p>Sur la grille de 9 × 9, <code>position(0, 0)</code> désigne le coin nord-ouest, <code>position(4, 4)</code> le centre et <code>position(8, 8)</code> le coin sud-est. Le nord diminue la ligne, le sud l’augmente, l’est augmente la colonne et l’ouest la diminue.</p>
+<ul>
+<li><code>position(Number, Number) -&gt; Position</code> reçoit la ligne puis la colonne. Les coordonnées doivent être entières. <code>row(Position) -&gt; Number</code> et <code>column(Position) -&gt; Number</code> les lisent.</li>
+<li><code>neighbor(Position, Direction) -&gt; Position</code> décale d’une case dans le repère du plateau. <code>NO_DIRECTION</code> renvoie la position d’origine. Une position construite ou décalée peut tomber hors de la grille. Testez <code>in_bounds(Position) -&gt; Bool</code> avant de lire le terrain ou de calculer un trajet.</li>
+<li><code>step_towards(Decision, Position) -&gt; ActionKind</code> renvoie un déplacement légal qui réduit le nombre de pas restants, en tenant compte des murs. Les distances vers une même cible sont réutilisées. Les égalités suivent l’ordre nord, est, sud, ouest. La boue ne change pas le nombre de pas et l’autre raptor n’est pris en compte que pour le déplacement immédiat, via le masque légal.</li>
+<li><code>step_towards</code> renvoie <code>END_TURN</code> si la cible est déjà atteinte, inaccessible, sur un mur ou hors grille, ou si aucun déplacement légal ne raccourcit le trajet. Pour préférer un trajet moins coûteux en PM, comparez le <code>movement_cost</code> des voisins légaux.</li>
+</ul>
+<h4>Examiner la case au nord</h4>
+<p><code>tile_at</code> lit le terrain. Pour savoir si l’adversaire occupe la case, comparez les positions avec <code>==</code>. Pour savoir si le déplacement est jouable maintenant, interrogez <code>is_legal</code>, qui tient aussi compte des PM et des règles du tour.</p>
+<pre><code class="decision-example">fn choose(s: Decision) -&gt; ActionKind {
+    let north: Position = neighbor(s.self.position, NORTH);
+    if is_legal(s, MOVE_NORTH) &amp;&amp; in_bounds(north) &amp;&amp; tile_at(north) == CARCASS {
+        return MOVE_NORTH;
+    }
+    return END_TURN;
+}</code></pre>
+<h4>Avancer vers une coordonnée ou une carcasse</h4>
+<p>Un mur peut imposer un détour qui augmente d’abord la distance de Manhattan. Utilisez <code>step_towards</code> pour choisir le prochain pas. Le moteur rappellera <code>choose</code> après le déplacement si le bot peut encore agir. Ici, <code>move_towards</code> accepte aussi bien <code>position(4, 4)</code> qu’une position lue dans l’état, et tente de se nourrir une fois arrivé.</p>
+<pre><code class="decision-example">fn move_towards(s: Decision, target: Position) -&gt; ActionKind {
+    if s.self.position == target &amp;&amp; is_legal(s, FEED) {
+        return FEED;
+    }
+    return step_towards(s, target);
+}
+
+fn choose(s: Decision) -&gt; ActionKind {
+    return move_towards(s, s.carcasses.carcass_center.position);
+}</code></pre>
+<h3>Syntaxe, limites et diagnostics</h3>
+<p>Déclarez une variable réassignable avec <code>var nom: Type = expression;</code> et modifiez-la avec
+<code>nom = expression;</code>. La valeur doit garder son type. Une variable déclarée avant un <code>if</code>
+peut être modifiée dans cette branche et relue après. Une déclaration faite dans la branche reste locale à cette branche.
+Les variables sont recréées à chaque appel de fonction. Les paramètres et les champs de <code>Decision</code> restent en lecture seule.</p>
+<pre><code class="decision-example">fn safest_carcass(s: Decision) -&gt; Position {
+    var safest: Position = s.carcasses.carcass_center.position;
+    let left_a: Position = s.carcasses.carcass_left_a.position;
+    let left_b: Position = s.carcasses.carcass_left_b.position;
+    if movement_cost(s.opponent.position, left_a) &gt; movement_cost(s.opponent.position, safest) {
+        safest = left_a;
+    }
+    if movement_cost(s.opponent.position, left_b) &gt; movement_cost(s.opponent.position, safest) {
+        safest = left_b;
+    }
+    return safest;
+}
+
+fn choose(s: Decision) -&gt; ActionKind {
+    if is_legal(s, FEED) { return FEED; }
+    return step_towards(s, safest_carcass(s));
+}</code></pre>
+<p>Cet exemple choisit par le coût du trajet pour l’adversaire. Il peut aussi sélectionner une carcasse indisponible.
+Pour exclure ces carcasses, utilisez leur champ <code>available</code> dans la sélection.</p>
+<p>Les types sont <code>Decision</code>, <code>ActionKind</code>, <code>Actor</code>, <code>Number</code>, <code>Bool</code>, <code>Position</code>, <code>Direction</code> et <code>TileKind</code>. Les constantes de direction sont <code>NO_DIRECTION</code>, <code>NORTH</code>, <code>EAST</code>, <code>SOUTH</code> et <code>WEST</code>. Les Bool proviennent des champs, comparaisons et fonctions.</p>
+<p>Utilisez des fonctions typées <code>fn</code>, des variables immuables <code>let nom: Type = expression;</code>, <code>if condition { … } else { … }</code>, des commentaires <code>//</code> et <code>return expression;</code>. Chaque chemin d’une fonction doit rendre le type déclaré. Les fonctions numériques et spatiales d’origine et <code>is_legal</code> ont des noms réservés. Si un programme définit déjà une fonction nommée <code>position</code>, <code>row</code>, <code>column</code>, <code>neighbor</code>, <code>in_bounds</code> ou <code>step_towards</code>, ses appels continuent de viser cette fonction. Les opérateurs sont <code>+ - * /</code>, <code>&lt; &lt;= &gt; &gt;= == !=</code>, <code>! &amp;&amp; ||</code>. Les opérateurs booléens binaires court-circuitent. Les boucles, la récursion, l’aléatoire, les entrées/sorties et les fonctions de transition du profil de récompense sont indisponibles.</p>
+<p>Dans <strong>Bots d’entraînement</strong>, le code se colore à mesure que vous écrivez. <strong>Vérifier la syntaxe</strong> contrôle le brouillon sans créer de version. <strong>Enregistrer le programme</strong> vérifie aussi la syntaxe et les types. En cas d’erreur, le brouillon reste dans l’éditeur, l’endroit signalé est souligné et le diagnostic indique le code, la ligne, la colonne et la cause. Un match d’essai privé permet ensuite d’exercer le programme sur des états de jeu et de voir les replis <code>END_TURN</code>.</p>
+<p>Limites du compilateur et de la VM&nbsp;: 32 Kio de source UTF-8, 64 fonctions, 2 048 nœuds de syntaxe, 64 niveaux d’expression, 32 niveaux d’appels et 10 000 instructions par décision. Une division par zéro ou un résultat numérique non fini déclenche un diagnostic d’exécution.</p>
+<p>Une action illégale est remplacée par <code>END_TURN</code> si le moteur le permet. Le compteur est affiché dans l’essai et les détails de l’unité. Une erreur de VM ou l’absence de repli arrête la demande et identifie la version fautive. Une unité interrompue de cette manière n’est pas facturée.</p>
+<h3>Versions et pools</h3>
+<p>Le pool officiel d’entraînement propose <strong>Agressif</strong>, <strong>Bouffeur</strong> et <strong>Prudent</strong>. Chacun a une chance sur trois d’être tiré au début d’une partie d’entraînement. Vous pouvez aussi les ajouter à un pool personnalisé.</p>
+<p>Pour un match d’essai, choisissez un bot de référence ou un bot actif dans <strong>Mes bots</strong>, y compris celui que vous testez. Dans ce cas, les deux côtés jouent avec la même version. Le replay conserve les noms et les versions utilisées pour le combat et affiche séparément les replis de chaque côté.</p>
+<p>Enregistrer le code crée une version immuable. Renommer modifie le nom affiché. Les pools sélectionnent uniformément un bot au départ de la partie. Le run enregistre la composition et chaque version lors de la soumission. Une branche peut reprendre cette composition ou sélectionner la composition actuelle. Si elle change, la branche repart des poids du checkpoint avec un optimiseur neuf et de nouvelles parties.</p>
+</details>

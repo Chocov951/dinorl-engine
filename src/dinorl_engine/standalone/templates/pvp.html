@@ -1,0 +1,25 @@
+<section id="view-pvp" aria-labelledby="pvp-title" hidden>
+  <h2 id="pvp-title">PvP</h2>
+  <section class="pvp-results" aria-labelledby="pvp-results-title">
+    <h3 id="pvp-results-title">Dernières confrontations PvP</h3>
+    <ul id="pvp-results"></ul>
+  </section>
+  <ul id="pvp-active" aria-label="Tes défis en attente ou échoués"></ul>
+  <h3>Défier un joueur</h3>
+  <p>Deux parties, chaque joueur commence une fois. Une victoire vaut 1 point, un nul 0,5.</p>
+  <label>Ta publication <select id="pvp-own"></select></label>
+  <p id="pvp-no-own" hidden>Publie d’abord un checkpoint dans <a href="#mes-agents">Mes agents</a>.</p>
+  <p id="pvp-feedback" role="status"></p>
+  <ul id="pvp-players"></ul>
+</section>
+<dialog id="publish-dialog" class="reward-dialog" aria-labelledby="publish-title">
+  <h2 id="publish-title">Publier un checkpoint</h2>
+  <form id="publish-form">
+    <label>Checkpoint <select id="publish-checkpoint" required></select></label>
+    <p id="publish-feedback" role="status"></p>
+    <div class="reward-actions">
+      <button id="publish-close" type="button">Fermer</button>
+      <button id="publish-submit" type="submit" disabled>Publier</button>
+    </div>
+  </form>
+</dialog>

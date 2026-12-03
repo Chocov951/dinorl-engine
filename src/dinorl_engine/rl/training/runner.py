@@ -446,6 +446,12 @@ class AtomicPPOUnitRunner:
         """Train one unit, atomically validate it, then debit its reserved budget once."""
 
         training_started = time.perf_counter()
+        player_run = (
+            self._recovery_metadata is not None
+            and self._recovery_metadata.get("phase") == "player-ppo-v1"
+        )
+        if player_run:
+            self._environment.env_method("begin_opponent_diagnostics")
         result = train_one_unit(self._model, self._environment, callback=callback)
         training_seconds = time.perf_counter() - training_started
         if pre_commit is not None:
@@ -468,6 +474,14 @@ class AtomicPPOUnitRunner:
             state["runtime_provenance"] = dict(recovery_provenance)
         if recovery_settings is not None:
             state["player_training_config"] = dict(recovery_settings)
+        if player_run:
+            opponents: dict[str, dict[str, int]] = {}
+            for counts in self._environment.env_method("opponent_diagnostics"):
+                for bot, measures in counts.items():
+                    aggregate = opponents.setdefault(bot, {"episodes": 0, "fallbacks": 0})
+                    for key in aggregate:
+                        aggregate[key] += measures[key]
+            state["opponent_diagnostics"] = opponents
         checkpoint_started = time.perf_counter()
         recovery = self._store.commit_json_state(
             unit_id=unit_id,

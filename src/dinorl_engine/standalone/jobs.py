@@ -80,6 +80,14 @@ class JobStore:
             ).fetchone()
             if official_table:
                 exclusion += " AND id NOT IN (SELECT id FROM official_confrontations)"
+            if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pvp_confrontations'"
+            ).fetchone():
+                exclusion += " AND id NOT IN (SELECT id FROM pvp_confrontations)"
+            if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='arena_challenges'"
+            ).fetchone():
+                exclusion += " AND id NOT IN (SELECT id FROM arena_challenges)"
             cursor = connection.execute(
                 "UPDATE jobs SET status='failed' WHERE status='pending' "
                 "AND created_at < datetime('now', ?)" + exclusion,

@@ -5,21 +5,25 @@ from enum import IntEnum
 from dinorl_engine.core.constants import (
     ACTION_VERSION,
     ENGINE_VERSION,
+    LEGACY_RULES_VERSION,
     MAP_ID,
     OBSERVATION_VERSION,
     PROTOCOL_VERSION,
     REPLAY_VERSION,
     RULES_VERSION,
+    SUPPORTED_RULES_VERSIONS,
     Actor,
     EndReason,
     Tile,
 )
 
 
-def test_initial_versions_and_map_id_are_explicit_strings() -> None:
+def test_versions_and_map_id_are_explicit_strings() -> None:
     assert ENGINE_VERSION == "0.1.0"
     assert PROTOCOL_VERSION == "1.0.0"
-    assert RULES_VERSION == "1.0.0"
+    assert LEGACY_RULES_VERSION == "1.0.0"
+    assert RULES_VERSION == "1.1.0"
+    assert SUPPORTED_RULES_VERSIONS == ("1.0.0", "1.1.0")
     assert ACTION_VERSION == "1.0.0"
     assert OBSERVATION_VERSION == "1.0.0"
     assert REPLAY_VERSION == "1.0.0"

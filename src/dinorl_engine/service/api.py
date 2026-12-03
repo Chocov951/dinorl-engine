@@ -14,7 +14,7 @@ from dinorl_engine.core.constants import (
     MAP_ID,
     PROTOCOL_VERSION,
     REPLAY_VERSION,
-    RULES_VERSION,
+    SUPPORTED_RULES_VERSIONS,
 )
 from dinorl_engine.match.replay import canonical_replay_json
 from dinorl_engine.match.runner import run_match
@@ -41,10 +41,11 @@ def _requests_unsupported_contract(payload: object) -> bool:
         return False
     supported = {
         "protocol_version": PROTOCOL_VERSION,
-        "rules_version": RULES_VERSION,
         "map_id": MAP_ID,
     }
-    return any(
+    return (
+        "rules_version" in payload and payload["rules_version"] not in SUPPORTED_RULES_VERSIONS
+    ) or any(
         field in payload and payload[field] != expected for field, expected in supported.items()
     )
 
@@ -95,7 +96,7 @@ def create_app(configuration: Mapping[str, object] | None = None) -> Flask:
                     "status": "ok",
                     "engine_version": ENGINE_VERSION,
                     "protocol_versions": [PROTOCOL_VERSION],
-                    "rules_versions": [RULES_VERSION],
+                    "rules_versions": list(SUPPORTED_RULES_VERSIONS),
                     "maps": [MAP_ID],
                 }
             ),
@@ -152,12 +153,13 @@ def create_app(configuration: Mapping[str, object] | None = None) -> Flask:
                 controller_a_id=controllers["A"]["id"],
                 controller_b_id=controllers["B"]["id"],
                 include_replay=payload["include_replay"],
+                rules_version=payload["rules_version"],
             )
             response_document: JsonObject = {
                 "protocol_version": PROTOCOL_VERSION,
                 "request_id": payload["request_id"],
                 "engine_version": ENGINE_VERSION,
-                "rules_version": RULES_VERSION,
+                "rules_version": payload["rules_version"],
                 "map_id": MAP_ID,
                 "replay_version": REPLAY_VERSION,
                 "result": outcome.summary(),

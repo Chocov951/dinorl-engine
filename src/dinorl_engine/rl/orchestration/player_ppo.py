@@ -8,6 +8,7 @@ from pathlib import Path
 from sb3_contrib import MaskablePPO
 from stable_baselines3.common.vec_env import VecEnv
 
+from dinorl_engine.rl.env.single_agent import TrainingOpponentPool
 from dinorl_engine.rl.env.vectorization import (
     VectorBackend,
     VectorEnvironmentConfig,
@@ -77,7 +78,7 @@ def _player_starter_model(
     config: S6Config,
     *,
     seed: int,
-    pool: _UniformScriptedPool,
+    pool: TrainingOpponentPool,
     player_config: PlayerTrainingConfig,
 ) -> tuple[VectorEnvironmentConfig, VecEnv, MaskablePPO]:
     from safetensors.torch import load_file
@@ -245,14 +246,39 @@ class PPORecoveryBridge:
             valid = False
         if not valid:
             raise PlayerPPOError("starter weights missing or invalid")
-        pool = _UniformScriptedPool()
-        if unit == 1 and self.base_unit == 0:
+        pool: TrainingOpponentPool = (
+            _UniformScriptedPool()
+            if player_config is None or player_config.opponent_pool is None
+            else player_config.opponent_pool
+        )
+        if player_config is not None and player_config.self_play:
+            from dinorl_engine.rl.training.player_self_play import PlayerSelfPlayPool
+
+            pool = PlayerSelfPlayPool(
+                base=self.base_unit,
+                current=self.base_unit + unit - 1,
+                load_policy=lambda source: self._load_self_play_policy(config, seed, source),
+            )
+        baseline = self.latest() if unit == 1 and self.base_unit else None
+        weights_only = (
+            baseline is not None and baseline.state.get("branch_transfer") == "weights_only"
+        )
+        if unit == 1 and (self.base_unit == 0 or weights_only):
             if player_config is None:
-                _, environment, model = _starter_model(config, seed=seed, pool=pool)
+                _, environment, model = _starter_model(
+                    config, seed=seed, pool=_UniformScriptedPool()
+                )
             else:
                 _, environment, model = _player_starter_model(
                     config, seed=seed, pool=pool, player_config=player_config
                 )
+            if baseline is not None:
+                try:
+                    parent_model = MaskablePPO.load(baseline.directory / "model.zip", device="cpu")
+                    model.policy.load_state_dict(parent_model.policy.state_dict(), strict=True)
+                except Exception:
+                    environment.close()
+                    raise
             runner = AtomicPPOUnitRunner(
                 run_id=self.run_id,
                 configuration=vector,
@@ -317,6 +343,49 @@ class PPORecoveryBridge:
         finally:
             runner.environment.close()
 
+    def _load_self_play_policy(self, config: S6Config, seed: int, unit: int) -> MaskablePPO:
+        import random
+
+        import numpy as np
+        import torch
+        from safetensors.torch import load_file
+
+        from dinorl_engine.rl.env.single_agent import DinoRLSingleAgentEnv
+        from dinorl_engine.rl.policies.local_mlp_v2 import LocalMLPV2Architecture
+        from dinorl_engine.rl.training.unit import create_maskable_ppo
+
+        # Loading a model can reseed the process. It must not perturb the learner.
+        python_rng, numpy_rng = random.getstate(), np.random.get_state()
+        try:
+            with torch.random.fork_rng(devices=[]):
+                if unit:
+                    directory = self.units_path / f"unit-{unit}"
+                    record = self.recovery._read_record(directory)
+                    if (
+                        record is None
+                        or record.sequence != unit
+                        or record.state.get("run_id") != self.run_id
+                        or record.state.get("metadata") != self.metadata
+                        or "model.zip" not in record.files
+                    ):
+                        raise PlayerPPOError("Self-play checkpoint missing or invalid")
+                    return MaskablePPO.load(directory / "model.zip", device="cpu")
+                environment = DinoRLSingleAgentEnv(seed=seed)
+                try:
+                    model = create_maskable_ppo(
+                        environment, seed=seed, architecture=LocalMLPV2Architecture.COMPACT
+                    )
+                    model.policy.load_state_dict(
+                        load_file(config.starter_directory / "weights.safetensors", device="cpu"),
+                        strict=True,
+                    )
+                    return model
+                finally:
+                    environment.close()
+        finally:
+            random.setstate(python_rng)
+            np.random.set_state(numpy_rng)
+
     def fork_from(
         self,
         parent: "PPORecoveryBridge",
@@ -325,13 +394,14 @@ class PPORecoveryBridge:
         transfer_kind: str = "exact",
         parent_config: PlayerTrainingConfig | None = None,
         child_config: PlayerTrainingConfig | None = None,
+        historical: bool = False,
     ) -> None:
         """Clone one billed immutable recovery as an unbilled continuation baseline."""
         if type(parent_unit) is not int or parent_unit <= 0 or parent_unit != self.base_unit:
             raise PlayerPPOError("invalid parent checkpoint")
         if self.run_id == parent.run_id or self.units_path.resolve() == parent.units_path.resolve():
             raise PlayerPPOError("continuation must use a separate run")
-        if transfer_kind not in {"exact", "reward_or_gamma", "ppo_changed"}:
+        if transfer_kind not in {"exact", "reward_or_gamma", "ppo_changed", "weights_only"}:
             raise PlayerPPOError("invalid branch transfer")
         if parent_config is not None or child_config is not None:
             from dinorl_engine.rl.training.player_config import branch_transfer_kind
@@ -339,7 +409,14 @@ class PPORecoveryBridge:
             if (
                 parent_config is None
                 or child_config is None
-                or branch_transfer_kind(parent_config, child_config) != transfer_kind
+                or (
+                    (
+                        "weights_only"
+                        if historical
+                        else branch_transfer_kind(parent_config, child_config)
+                    )
+                    != transfer_kind
+                )
                 or parent.metadata.get("reward_sha256") != parent_config.reward_sha256
                 or self.metadata.get("reward_sha256") != child_config.reward_sha256
                 or (
@@ -395,6 +472,7 @@ class PPORecoveryBridge:
             or original.state.get("run_id") != parent.run_id
             or original.state.get("format") != "dinorl-ppo-unit-recovery-v1"
             or original.state.get("metadata") != parent.metadata
+            or (historical and "runtime_provenance" not in original.state)
             or (
                 parent.runtime_validator is not None
                 and not parent.runtime_validator(original.state)

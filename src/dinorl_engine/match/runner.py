@@ -8,7 +8,7 @@ from typing import Final
 
 from dinorl_engine.controllers.protocol import Controller, step_with_controller
 from dinorl_engine.controllers.scripted import create_scripted_controller
-from dinorl_engine.core.constants import Actor
+from dinorl_engine.core.constants import RULES_VERSION, Actor
 from dinorl_engine.core.engine import DinoRLEnv, GameResult
 from dinorl_engine.match.replay import (
     ReplayControllerDescriptor,
@@ -73,6 +73,7 @@ def run_match(
     controller_a_id: str,
     controller_b_id: str,
     include_replay: bool,
+    rules_version: str = RULES_VERSION,
 ) -> MatchOutcome:
     """Resolve two built-in IDs and run a deterministic scripted match."""
 
@@ -86,6 +87,7 @@ def run_match(
         controller_a_descriptor=ReplayControllerDescriptor("scripted", controller_a_id),
         controller_b_descriptor=ReplayControllerDescriptor("scripted", controller_b_id),
         include_replay=include_replay,
+        rules_version=rules_version,
     )
 
 
@@ -98,11 +100,13 @@ def run_controller_match(
     controller_a_descriptor: ReplayControllerDescriptor,
     controller_b_descriptor: ReplayControllerDescriptor,
     include_replay: bool,
+    rules_version: str = RULES_VERSION,
+    first_actor: Actor | None = None,
 ) -> MatchOutcome:
     """Run injected controllers to a rules terminal state under defensive bounds."""
 
-    env = DinoRLEnv(map_id=map_id, seed=seed, replay=include_replay)
-    state = env.reset()
+    env = DinoRLEnv(map_id=map_id, seed=seed, replay=include_replay, rules_version=rules_version)
+    state = env.reset(first_actor)
     recorder = (
         ReplayRecorder(
             state,

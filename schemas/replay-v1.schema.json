@@ -19,7 +19,7 @@
   ],
   "properties": {
     "replay_version": {"const": "1.0.0"},
-    "rules_version": {"const": "1.0.0"},
+    "rules_version": {"enum": ["1.0.0", "1.1.0"]},
     "action_version": {"const": "1.0.0"},
     "observation_version": {"const": "1.0.0"},
     "engine_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},

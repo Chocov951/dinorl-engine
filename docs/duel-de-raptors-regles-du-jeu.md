@@ -1,5 +1,7 @@
 # Duel de raptors — Règles du jeu
 
+Version actuelle des règles **1.1.0**. Cette version fixe le coût de **Se nourrir** à 1 point d’endurance. Les parties enregistrées sous les règles 1.0.0 conservent leur coût historique de 2.
+
 ## 1. Principe du jeu
 
 Deux raptors s'affrontent dans une arène quadrillée. Chaque joueur contrôle un seul raptor.
@@ -213,7 +215,7 @@ Bousculer utilise l'unique action principale du tour, mais ne termine pas le tou
 
 ### 5.4 Se nourrir
 
-**Coût :** 2 points d'endurance.
+**Coût :** 1 point d'endurance et 0 PM.
 
 **Condition :** le raptor doit se trouver sur une carcasse latérale encore disponible ou sur la carcasse centrale active.
 
@@ -229,7 +231,7 @@ Pendant cette fenêtre, l'adversaire peut l'interrompre de deux manières :
 Si la consommation est interrompue :
 
 - aucun point de carcasse n'est attribué ;
-- les 2 points d'endurance dépensés restent perdus ;
+- le point d'endurance dépensé reste perdu ;
 - la carcasse latérale reste disponible ou la carcasse centrale redevient immédiatement active.
 
 Si la consommation n'est pas interrompue, elle réussit au début du prochain tour du raptor :
@@ -334,7 +336,7 @@ Il n'existe aucun départage aux points de vie ou aux points de carcasse.
 | Sortie de boue | 2 | 0 | Case adjacente libre | Quitte la boue | Non |
 | Mordre | 1 | 2 | Adversaire adjacent, action principale disponible | 2 dégâts et interruption d'une consommation | Non |
 | Bousculer | 1 | 1 | Adversaire adjacent, action principale disponible | Repousse de 2 cases ; collision éventuelle de 1 dégât | Non |
-| Se nourrir | 0 | 2 | Sur une carcasse disponible, action principale disponible | Prépare l'obtention différée de 1 point | Oui |
+| Se nourrir | 0 | 1 | Sur une carcasse disponible, action principale disponible | Prépare l'obtention différée de 1 point | Oui |
 | Se reposer | 0 | 0 | Aucun déplacement volontaire pendant le tour, action principale disponible | Endurance maximale au début du prochain tour | Oui |
 | Fin du tour | 0 | 0 | Toujours disponible | Passe la main | Oui |
 

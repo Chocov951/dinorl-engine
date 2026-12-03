@@ -283,6 +283,53 @@ def worker_cycle(
 
         if config.starter_weights_sha256 != _STARTER_SHA256:
             raise ValueError("player starter hash differs from starter-zero-v1")
+        with sqlite3.connect(requests.path) as db:
+            pvp_enabled = (
+                db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pvp_confrontations'"
+                ).fetchone()
+                is not None
+            )
+        if pvp_enabled:
+            from dinorl_engine.rl.orchestration.player_worker import exclusive_worker
+            from dinorl_engine.standalone import arena, pvp_matches
+            from dinorl_engine.standalone.pvp_publications import Publications
+
+            publications = Publications(requests, scheduler, root, config)
+            with exclusive_worker(scheduler):
+                pvp_result = (
+                    pvp_matches.process(publications, progress)
+                    or publications.process()
+                    or publications.import_legacy()
+                )
+                with sqlite3.connect(requests.path) as db:
+                    arena_enabled = (
+                        db.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='arena_reigns'"
+                        ).fetchone()
+                        is not None
+                    )
+                arena_result = (
+                    arena.process(publications, progress)
+                    if arena_enabled and pvp_result is None
+                    else None
+                )
+            if arena_result is not None:
+                return {
+                    "dispatched": None,
+                    "job": None,
+                    "finalized": None,
+                    "settled": 0,
+                    "arena": arena_result,
+                }
+            if pvp_result is not None:
+                return {
+                    "dispatched": None,
+                    "job": None,
+                    "finalized": None,
+                    "settled": 0,
+                    "pvp": pvp_result,
+                }
         official = process_official_match(
             requests, scheduler, root=root, config=config, progress=progress
         )
@@ -450,6 +497,10 @@ def main() -> None:
                     file=sys.stderr,
                     flush=True,
                 )
+            elif result.get("pvp"):
+                print(f"Demande PvP traitée · {result['pvp']}", file=sys.stderr, flush=True)
+            elif result.get("arena"):
+                print(f"Défi d’arène traité · {result['arena']}", file=sys.stderr, flush=True)
             elif result.get("private_error"):
                 print(result["private_error"], file=sys.stderr, flush=True)
             elif result.get("checkpoint_evaluation"):

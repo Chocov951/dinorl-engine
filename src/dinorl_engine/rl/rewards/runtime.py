@@ -13,6 +13,7 @@ from typing import Final, TypeGuard
 
 from dinorl_engine.rl.rewards.bytecode import BytecodeFunction, compile_bytecode
 from dinorl_engine.rl.rewards.dsl import (
+    Assign,
     Binary,
     Expression,
     FieldAccess,
@@ -35,6 +36,7 @@ __all__ = ["CompiledReward", "RewardRuntimeError", "compile_reward"]
 
 _MAX_INSTRUCTIONS: Final = 10_000
 _MAX_REWARD: Final = 1_000_000.0
+_DIRECTION_OFFSETS: Final = {"NORTH": (-1, 0), "EAST": (0, 1), "SOUTH": (1, 0), "WEST": (0, -1)}
 type Value = float | bool | str | tuple[int, int] | dict[str, object]
 type RewardEvaluator = Callable[[dict[str, object]], float]
 
@@ -243,6 +245,13 @@ def _builtin(name: str, arguments: tuple[Value, ...], transition: dict[str, obje
         if not _position(position):
             raise RewardRuntimeError("REWARD_RUNTIME_TYPE", "expected Position")
         return str(tiles.get(_position_key(position), "EMPTY"))
+    if name == "position":
+        row, column = map(_number, arguments)
+        if not row.is_integer() or not column.is_integer():
+            raise RewardRuntimeError("DECISION_RUNTIME_POSITION", "expected integer coordinates")
+        return int(row), int(column)
+    if name in {"row", "column", "neighbor", "in_bounds", "step_towards"}:
+        return _decision_position_builtin(name, arguments, transition)
     raise RewardRuntimeError("REWARD_RUNTIME_BUILTIN", f"unsupported builtin {name}")
 
 
@@ -276,6 +285,62 @@ def _geometry(
     walls = frozenset(item for item in walls_value if _position(item))
     mud = frozenset(item for item in mud_value if _position(item))
     return rows, columns, walls, mud
+
+
+def _decision_position_builtin(
+    name: str, arguments: tuple[Value, ...], view: dict[str, object]
+) -> Value:
+    position = arguments[-1] if name == "step_towards" else arguments[0]
+    if not _position(position):
+        raise RewardRuntimeError("DECISION_RUNTIME_POSITION", "expected Position")
+    row, column = position
+    if name == "row":
+        return float(row)
+    if name == "column":
+        return float(column)
+    if name == "neighbor":
+        row_delta, column_delta = _DIRECTION_OFFSETS.get(str(arguments[1]), (0, 0))
+        return row + row_delta, column + column_delta
+    rows, columns, walls, _ = _geometry(view)
+    inside = 0 <= row < rows and 0 <= column < columns
+    if name == "in_bounds":
+        return inside
+    if not inside or position in walls:
+        return "END_TURN"
+    origin = _field(_mapping(view.get("self")), "position")
+    if not _position(origin):
+        raise RewardRuntimeError("DECISION_RUNTIME_POSITION", "expected acting bot position")
+    distances = _distances_to(position, rows, columns, walls)
+    distance = distances.get(origin, 0)
+    legal = _mapping(view.get("legal_actions", {}))
+    for direction, (row_delta, column_delta) in _DIRECTION_OFFSETS.items():
+        action = f"MOVE_{direction}"
+        next_position = (origin[0] + row_delta, origin[1] + column_delta)
+        if legal.get(action) and distances.get(next_position, distance) < distance:
+            return action
+    return "END_TURN"
+
+
+@lru_cache(maxsize=256)
+def _distances_to(
+    target: tuple[int, int], rows: int, columns: int, walls: frozenset[tuple[int, int]]
+) -> dict[tuple[int, int], int]:
+    """Reuse one breadth-first search for all starting positions on this map."""
+    distances = {target: 0}
+    frontier = deque([target])
+    while frontier:
+        row, column = current = frontier.popleft()
+        for row_delta, column_delta in _DIRECTION_OFFSETS.values():
+            candidate = row + row_delta, column + column_delta
+            if (
+                0 <= candidate[0] < rows
+                and 0 <= candidate[1] < columns
+                and candidate not in walls
+                and candidate not in distances
+            ):
+                distances[candidate] = distances[current] + 1
+                frontier.append(candidate)
+    return distances
 
 
 def _path_steps(
@@ -395,20 +460,34 @@ def _evaluate(
         return _builtin(node.name, arguments, transition)
 
     def statements(nodes: tuple[Statement, ...], environment: dict[str, Value]) -> Value | None:
+        nonlocal used
         for node in nodes:
-            if isinstance(node, Let):
+            if isinstance(node, Let | Assign):
+                if isinstance(node, Assign):
+                    used += 1
+                    if used > instruction_limit:
+                        raise RewardRuntimeError(
+                            "REWARD_RUNTIME_LIMIT", "VM instruction limit exceeded"
+                        )
                 environment[node.name] = expression(node.expression, environment)
             elif isinstance(node, Return):
                 return expression(node.expression, environment)
             elif bool(expression(node.condition, environment)):
-                returned = statements(node.then_body, dict(environment))
+                returned = execute_branch(node.then_body, environment)
                 if returned is not None:
                     return returned
             elif node.else_body is not None:
-                returned = statements(node.else_body, dict(environment))
+                returned = execute_branch(node.else_body, environment)
                 if returned is not None:
                     return returned
         return None
+
+    def execute_branch(nodes: tuple[Statement, ...], environment: dict[str, Value]) -> Value | None:
+        branch = dict(environment)
+        returned = statements(nodes, branch)
+        for name in environment:
+            environment[name] = branch[name]
+        return returned
 
     def call(function: Function, arguments: tuple[Value, ...]) -> Value:
         environment: dict[str, Value] = dict(
@@ -425,12 +504,13 @@ def _evaluate(
     return value
 
 
-def _evaluate_bytecode(
+def _run_bytecode(
     bytecode: tuple[BytecodeFunction, ...],
     transition: dict[str, object],
     *,
+    entrypoint: str,
     terms: dict[str, float] | None = None,
-) -> float:
+) -> Value:
     """Execute the compact stack representation with a global instruction limit."""
 
     functions = {function.name: function for function in bytecode}
@@ -494,11 +574,12 @@ def _evaluate_bytecode(
                 if not isinstance(name, str):
                     raise RewardRuntimeError("REWARD_RUNTIME_BYTECODE", "invalid local name")
                 stack.append(environment.get(name, constants.get(name, name)))
-            elif instruction.opcode == "STORE":
+            elif instruction.opcode in {"STORE", "ASSIGN"}:
                 value = stack.pop()
                 name = str(instruction.operand)
                 environment[name] = value
-                _record_term(terms, f"{function.name}.{name}", value)
+                if terms is not None and instruction.opcode == "STORE":
+                    _record_term(terms, f"{function.name}.{name.partition(':')[0]}", value)
             elif instruction.opcode == "FIELD":
                 stack.append(_field(stack.pop(), str(instruction.operand)))
             elif instruction.opcode == "UNARY":
@@ -553,7 +634,16 @@ def _evaluate_bytecode(
                 return value
         raise RewardRuntimeError("REWARD_RUNTIME_RETURN", "missing return")
 
-    value = _number(invoke(functions["reward"], (transition,)))
+    return invoke(functions[entrypoint], (transition,))
+
+
+def _evaluate_bytecode(
+    bytecode: tuple[BytecodeFunction, ...],
+    transition: dict[str, object],
+    *,
+    terms: dict[str, float] | None = None,
+) -> float:
+    value = _number(_run_bytecode(bytecode, transition, entrypoint="reward", terms=terms))
     if abs(value) > _MAX_REWARD:
         raise RewardRuntimeError("REWARD_RUNTIME_RANGE", "reward exceeds 1e6")
     return value

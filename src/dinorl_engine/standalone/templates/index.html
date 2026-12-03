@@ -1,51 +1,195 @@
 <!doctype html>
 <html lang="fr">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Duel de raptors</title><link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head>
-<body><main>
-<h1>Duel de raptors</h1>{% if beta %}<p>Connecté : {{ username }} <button id="logout" type="button">Se déconnecter</button></p>{% endif %}<p>Choisissez deux adversaires pour regarder leur combat.</p>
-<details><summary>Règles rapides</summary>
+<body class="workspace">
+<aside class="sidebar">
+<h1>Duel de raptors</h1>
+<nav aria-label="Navigation principale"><ul>
+<li><a href="#mes-agents" data-view="agents" aria-controls="view-agents" aria-current="page">Mes agents</a></li>
+<li><a href="#bots-entrainement" data-view="training-bots" aria-controls="view-training-bots">Bots d’entraînement</a></li>
+{% if pvp_enabled %}<li><a href="#pvp" data-view="pvp" aria-controls="view-pvp">PvP</a></li>
+{% else %}<li><a href="#publications" data-view="publications" aria-controls="view-publications">Publications</a></li>{% endif %}
+{% if pvp_enabled %}<li><a href="#arene" data-view="arena" aria-controls="view-arena">Arène</a></li>
+{% else %}<li><a href="#private" data-view="private" aria-controls="view-private">Matchs privés</a></li>{% endif %}
+<li><a href="#combats-recents" data-view="history" aria-controls="view-history">Combats récents</a></li>
+<li><a href="#documentation" data-view="documentation" aria-controls="view-documentation">Documentation</a></li>
+{% if beta and training_enabled %}<li><a href="#tutoriel" data-view="tutorial" aria-controls="view-tutorial">Tutoriel</a></li>{% endif %}
+</ul></nav>
+{% if beta %}<div class="sidebar-account"><p>Connecté : {{ username }}</p><button id="logout" type="button">Déconnexion</button></div>{% endif %}
+</aside>
+<main>
+<details id="quick-rules"><summary>Règles rapides</summary>
 <p>Les agents jouent automatiquement à tour de rôle. Gagnez en mettant l’adversaire K.-O. ou en obtenant 3 points de carcasse. Sans gagnant après 30 manches, la partie est nulle.</p>
 <p>Les raptors se déplacent horizontalement ou verticalement. À chaque tour, ils peuvent accomplir une action principale : mordre, bousculer, se nourrir ou se reposer. Se nourrir donne un point au tour suivant si l’adversaire ne l’interrompt pas. Le repos restaure l’endurance au tour suivant.</p>
 <p>Sur la grille, A et B désignent les raptors, ■ les murs, ≈ la boue et ◈ les carcasses. Les cartes indiquent la vie, l’endurance, les points de mouvement et les points de carcasse.</p>
+<p><a href="#regles-du-jeu">Lire les règles complètes du jeu</a></p>
+{% if pvp_enabled %}<p>Pour jouer en PvP, publie un checkpoint sauvegardé à partir de l’unité 1 depuis « Mes agents ». Tu pourras ensuite choisir cette version pour défier un autre joueur en aller-retour.</p>
+{% else %}<p>Cette instance utilise l’évaluation de publication historique et les confrontations contre les bots.</p>{% endif %}
 </details>
-<section><h2>Mes agents</h2><form id="agent-form"><label>Nom de l’agent <input name="name" maxlength="60" required></label><button>Créer un agent</button></form><p>Les agents créés partent du starter commun non entraîné.</p><ul id="agents"></ul>{% if training_enabled %}
+<section id="view-agents" aria-labelledby="agents-title">
+<div class="agents-heading"><h2 id="agents-title">Mes agents</h2>
+<button id="new-agent" class="icon-button" type="button" aria-label="Créer un nouvel agent" title="Créer un nouvel agent" aria-expanded="false" aria-controls="agent-form">+</button></div>
+<form id="agent-form" hidden><label>Nom de l’agent <input name="name" maxlength="60" required></label>
+<button type="submit">Créer l’agent</button><button id="cancel-agent" type="button">Annuler</button>
+<p id="agent-create-error" role="status" hidden></p></form>
+<ul id="agents"></ul>
+{% if training_enabled %}
+<section id="training-section" aria-labelledby="training-title"><h3 id="training-title">Entraînement</h3>
 <details><summary>Comprendre l’entraînement</summary>
 <p>Une unité correspond à 2 048 transitions d’apprentissage. Le budget réserve les unités demandées ; seules les unités validées sont facturées. Les diagnostics sont effectués au départ, toutes les cinq unités et à la fin.</p>
 <p>La récompense indique ce que l’agent cherche à favoriser : choisissez les valeurs proposées ou modifiez le programme. La seed fixe le point de départ aléatoire de l’entraînement. Vous pourrez tester un checkpoint en privé ou continuer depuis celui-ci.</p>
-<p>Un diagnostic réussi ne garantit pas la publication : celle-ci exige une évaluation supplémentaire et une demande explicite.</p>
+{% if pvp_enabled %}<p>Les diagnostics aident à choisir un checkpoint. Pour rendre une version visible dans « PvP », clique sur « Publier » à côté de ton agent.</p>
+{% else %}<p>Un diagnostic réussi ne garantit pas la publication. Si tu demandes l’évaluation de publication et qu’elle réussit, le serveur exporte automatiquement la version dans « Publications ».</p>{% endif %}
 </details>
 <p id="training-budget" role="status">Chargement du budget d’entraînement…</p><form id="training-form">
 <label>Agent <select name="agent" id="training-agent" required></select></label>
+<label>Checkpoint <select id="training-checkpoint" name="checkpoint"><option value="">Starter · unité 0</option></select></label>
+<label>Adversaires d’entraînement <select id="training-pool" name="pool_selection" aria-describedby="training-opponents-help"><option value="official">Pool officiel</option><option value="self-play">Self-play · contre ses propres checkpoints</option></select></label>
+<p id="training-opponents-help" hidden>En self-play, l’agent affronte une copie figée de ses poids. Les nouvelles parties utilisent le dernier checkpoint validé.</p>
 <label>Seed <input name="seed" type="number" min="0" max="4294967295" value="20" required></label>
 <label>Unités <input name="units" type="number" min="1" max="100" value="5" required></label>
 <label>Taux d’apprentissage <input name="learning_rate" type="number" min="0.00000001" max="0.1" step="any" value="0.0003" required></label>
 <label>Gamma <input name="gamma" type="number" min="0" max="1" step="any" value="0.99" required></label>
 <label>Coefficient d’entropie <input name="entropy_coef" type="number" min="0" max="1" step="any" value="0.01" required></label>
-<details><summary>Composer une récompense simple</summary>
-<p>Renseignez les valeurs, puis générez le programme. Le programme ci-dessous peut ensuite être modifié.</p>
-<label>Victoire <input name="guided_win" type="number" step="any" value="1"></label>
-<label>Défaite <input name="guided_loss" type="number" step="any" value="-1"></label>
-<label>Nul <input name="guided_draw" type="number" step="any" value="0"></label>
-<label>Point obtenu <input name="guided_self_points" type="number" step="any" value="0.1"></label>
-<label>Point adverse <input name="guided_opponent_points" type="number" step="any" value="-0.1"></label>
-<label>Dégât infligé <input name="guided_self_damage" type="number" step="any" value="0.05"></label>
-<label>Dégât reçu <input name="guided_opponent_damage" type="number" step="any" value="-0.05"></label>
-<button id="generate-reward" type="button">Générer le programme</button></details>
-<label>Programme de récompense <textarea name="reward_source" rows="10" required>{{ reference_reward }}</textarea></label>
-<details><summary>Paramètres avancés</summary>
+<div class="reward-actions">
+<button id="open-guided-reward" type="button" aria-haspopup="dialog">Composer une récompense simple</button>
+<button id="open-reward-editor" type="button" aria-haspopup="dialog">Programme de récompense</button>
+<p id="reward-status" class="reward-status" role="status"></p>
+</div>
+<textarea name="reward_source" hidden>{{ reference_reward }}</textarea>
+<details id="training-advanced"><summary>Paramètres avancés</summary>
 <label>GAE lambda <input name="gae_lambda" type="number" min="0" max="1" step="any" value="0.95" required></label>
 <label>Clip range <input name="clip_range" type="number" max="1" step="any" value="0.2" required></label>
 <label>Batch <select name="batch_size"><option>64</option><option>128</option><option selected>256</option><option>512</option><option>1024</option><option>2048</option></select></label>
 </details><button id="submit-training" type="submit">Lancer l’entraînement</button></form>
-<p>Le worker séparé doit être démarré. Un checkpoint visible peut être testé ou servir à continuer l’entraînement.</p><button id="refresh-training" type="button">Actualiser les entraînements</button><ul id="training-list"></ul><h3>Publications</h3><button id="refresh-snapshots" type="button">Actualiser les publications</button><ul id="snapshot-list"></ul><h3>Confrontations officielles contre les bots</h3><p>Deux manches : chaque adversaire joue une fois en premier. Une victoire rapporte un point, un nul un demi-point.</p><button id="refresh-official" type="button">Actualiser les confrontations</button><ul id="official-list"></ul><h3>Matchs privés</h3><button id="refresh-private" type="button">Actualiser les matchs privés</button><ul id="private-list"></ul>{% endif %}</section>
-{% if not training_enabled %}<p role="status">Entraînement indisponible : cette fonction n’est pas activée sur ce serveur ; contactez son administrateur.</p>{% endif %}
-<form id="match-form">
-<label>Raptor A <select name="a">{% for bot in controllers %}<option value="{{ bot }}">{{ bot }}</option>{% endfor %}</select></label>
-<label>Raptor B <select name="b">{% for bot in controllers %}<option value="{{ bot }}" {% if loop.index == 2 %}selected{% endif %}>{{ bot }}</option>{% endfor %}</select></label>
-<label>Seed (facultative) <input name="seed" type="number" min="0" max="2147483647" placeholder="Aléatoire"></label>
-<button>Lancer le combat</button></form>
+<dialog id="guided-reward-dialog" class="reward-dialog" aria-labelledby="guided-reward-title">
+<h3 id="guided-reward-title">Composer une récompense simple</h3>
+<p>Choisissez les coefficients, puis générez un programme à relire dans l’éditeur.</p>
+<form id="guided-reward-form">
+<div class="reward-coefficients">
+<label>Victoire <input name="win" type="number" step="any" value="1" required autofocus></label>
+<label>Défaite <input name="loss" type="number" step="any" value="-1" required></label>
+<label>Nul <input name="draw" type="number" step="any" value="0" required></label>
+<label>Point obtenu <input name="self_points" type="number" step="any" value="0.1" required></label>
+<label>Point adverse <input name="opponent_points" type="number" step="any" value="-0.1" required></label>
+<label>Dégât infligé <input name="self_damage" type="number" step="any" value="0.05" required></label>
+<label>Dégât reçu <input name="opponent_damage" type="number" step="any" value="-0.05" required></label>
+</div>
+<p id="guided-reward-status" class="reward-status" role="status"></p>
+<div class="reward-actions">
+<button id="cancel-guided-reward" type="button">Annuler</button>
+<button id="generate-reward" type="submit">Générer le programme</button>
+</div>
+</form>
+</dialog>
+<dialog id="reward-editor-dialog" class="reward-dialog" aria-labelledby="reward-editor-title">
+<h3 id="reward-editor-title">Programme de récompense</h3>
+<form id="reward-editor-form">
+<label for="reward-code">Code du programme</label>
+<div class="dsl-editor" data-catalog="{{ dsl_catalogs.reward | tojson | forceescape }}">
+<pre aria-hidden="true"></pre>
+<textarea id="reward-code" rows="15" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="reward-editor-status" required autofocus></textarea>
+</div>
+<p id="reward-editor-status" class="reward-status" role="status"></p>
+<div class="reward-actions">
+<button id="cancel-reward-editor" type="button">Annuler</button>
+<button id="verify-reward-code" type="button">Vérifier la syntaxe</button>
+<button id="apply-reward-code" type="submit">Appliquer le programme</button>
+</div>
+</form>
+</dialog>
+<p id="training-feedback" role="status"></p>
+</section>
+<section class="training-history" aria-labelledby="training-history-title">
+<div class="agents-heading"><h3 id="training-history-title">Suivi des entraînements</h3>
+<button id="refresh-training" type="button">Actualiser les entraînements</button></div>
+<h4>En attente et en cours</h4><ul id="training-list"></ul>
+<label id="training-history-label" hidden>Historique <select id="training-history-select"></select></label>
+<p id="training-history-empty">Aucun entraînement terminé.</p>
+<div id="training-history-card"></div>
+</section>
+{% else %}<p role="status">Entraînement indisponible : cette fonction n’est pas activée sur ce serveur ; contactez son administrateur.</p>{% endif %}
+</section>
+<section id="view-training-bots" hidden>
+{% include 'training_bots.html' %}
+</section>
+{% if pvp_enabled %}{% include 'pvp.html' %}
+{% else %}<section id="view-publications" hidden><h2>Publications</h2>
+{% if training_enabled %}
+<button id="refresh-snapshots" type="button">Actualiser les publications</button><ul id="snapshot-list"></ul>
+<h3>Confrontations officielles contre les bots</h3><p>Deux manches : chaque adversaire joue une fois en premier. Une victoire rapporte un point, un nul un demi-point.</p>
+<button id="refresh-official" type="button">Actualiser les confrontations</button><ul id="official-list"></ul>
+{% else %}<p>Les publications sont indisponibles sur ce serveur.</p>{% endif %}
+</section>{% endif %}
+{% if pvp_enabled %}{% include 'arena.html' %}
+{% else %}
+<section id="view-private" hidden><h2>Matchs privés</h2>
+{% if training_enabled %}<button id="refresh-private" type="button">Actualiser les matchs privés</button><ul id="private-list"></ul>
+{% else %}<p>Les matchs privés sont indisponibles sur ce serveur.</p>{% endif %}
+</section>
+{% endif %}
+<section id="view-history" hidden><h2>Combats récents</h2>
+<p>Choisissez deux adversaires pour regarder leur combat.</p>
+<form id="match-form" data-scripted-controllers="{{ controllers | tojson | forceescape }}">
+<label>Raptor A <select name="a" required></select></label>
+<label>Raptor B <select name="b" required></select></label>
+<label>Seed (facultative) <input name="seed" type="number" min="0" max="4294967295" placeholder="Aléatoire"></label>
+<button disabled>Lancer le combat</button></form>
+<ul id="history" aria-live="polite"></ul>
+{% if pvp_enabled %}
+<details id="private-history"><summary>Matchs privés</summary>
+<button id="refresh-private" type="button">Actualiser les matchs privés</button><ul id="private-list"></ul>
+</details>
+{% endif %}
+{% if pvp_enabled %}
+<details><summary>Confrontations PvBot historiques</summary>
+<button id="refresh-snapshots" type="button">Actualiser les snapshots PvBot</button><ul id="snapshot-list"></ul>
+<button id="refresh-official" type="button">Actualiser les confrontations</button><ul id="official-list"></ul>
+</details>
+{% endif %}
+</section>
+<section id="view-documentation" aria-label="Documentation" hidden>
+{% include 'game_rules.html' %}
+{% include 'reward_documentation.html' %}
+{% include 'decision_documentation.html' %}
+</section>
+{% if beta and training_enabled %}
+<section id="view-tutorial" aria-labelledby="tutorial-title" hidden>
+<h2 id="tutorial-title">Tutoriel</h2>
+<p>Découvre comment créer et préparer un agent, choisir sa récompense et utiliser les onglets du jeu. Chaque lancement crée un nouvel agent.</p>
+<button id="tutorial-start" type="button">Lancer le tutoriel</button>
+</section>
+<dialog id="tutorial-invitation" class="reward-dialog" aria-labelledby="tutorial-invitation-title" aria-describedby="tutorial-invitation-description">
+<h2 id="tutorial-invitation-title">Bienvenue dans Duel de raptors</h2>
+<p id="tutorial-invitation-description">Le tutoriel te guide pour créer ton premier agent et préparer son entraînement.</p>
+<div class="reward-actions">
+<button id="tutorial-accept" type="button" autofocus>Lancer le tutoriel</button>
+<button id="tutorial-skip" type="button">Passer</button>
+</div>
+</dialog>
+{% endif %}
 <p id="message" role="status" aria-live="polite"></p>
-<section><h2>Combats récents</h2><div id="history" aria-live="polite"></div></section>
-<section id="viewer" hidden><h2>Replay</h2><p id="result"></p><div class="layout"><div id="board" class="board" aria-label="Grille de combat"></div><div><div id="stats"></div><p id="event"></p></div></div>
-<div class="controls"><button id="start" type="button">Début</button><button id="previous" type="button">Précédent</button><button id="play" type="button">Lecture</button><button id="next" type="button">Suivant</button><button id="end" type="button">Fin</button><label>Vitesse <select id="speed"><option value="1600">0,5×</option><option value="800" selected>1×</option><option value="400">2×</option><option value="200">4×</option><option value="100">8×</option></select></label></div><p id="position"></p><ol id="log" tabindex="0" aria-label="Journal des événements"></ol></section>
-</main><script src="{{ url_for('static', filename='replay.js') }}" defer></script></body></html>
+<dialog id="viewer" aria-labelledby="replay-title">
+<header class="replay-header"><h2 id="replay-title">Replay</h2><button id="close-replay" type="button" autofocus>Fermer le replay</button></header>
+<p id="result"></p>
+<div class="controls"><button id="start" type="button">Début</button><button id="previous" type="button">Précédent</button><button id="play" type="button">Lecture</button><button id="next" type="button">Suivant</button><button id="end" type="button">Fin</button><label>Vitesse <select id="speed"><option value="1600">0,5×</option><option value="800" selected>1×</option><option value="400">2×</option><option value="200">4×</option><option value="100">8×</option></select></label><span id="position"></span></div>
+<div class="layout"><div id="board" class="board" aria-label="Grille de combat"></div><div><div id="stats"></div><p id="event"></p></div></div>
+<ol id="log" tabindex="0" aria-label="Journal des événements"></ol></dialog>
+</main>
+{% if pvp_enabled %}
+<script src="{{ url_for('static', filename='pvp.js') }}" defer></script>
+<script src="{{ url_for('static', filename='arena.js') }}" defer></script>
+{% endif %}
+{% if beta and training_enabled %}
+<div id="tutorial-shade" class="tutorial-highlight" aria-hidden="true" hidden></div>
+<section id="tutorial-coach" class="tutorial-coach" aria-labelledby="tutorial-step-title" aria-describedby="tutorial-step-text" tabindex="-1" hidden>
+<h2 id="tutorial-step-title"></h2>
+<p id="tutorial-step-text" role="status"></p>
+<div class="reward-actions">
+<button id="tutorial-next" type="button">Suivant</button>
+<button id="tutorial-quit" type="button">Quitter le tutoriel</button>
+</div>
+</section>
+<script src="{{ url_for('static', filename='tutorial.js') }}" defer></script>
+{% endif %}
+<script src="{{ url_for('static', filename='dsl_editor.js') }}" defer></script><script src="{{ url_for('static', filename='replay.js') }}" defer></script></body></html>

@@ -357,7 +357,7 @@ fn reward(t: Transition) -> Number
 ### 10.3 Constructions autorisées
 
 - fonctions typées ;
-- constantes et variables locales immuables ;
+- constantes, variables locales immuables avec `let` et variables locales réassignables avec `var` ;
 - `if` / `else` ;
 - `return` ;
 - arithmétique, comparaisons et booléens ;
@@ -378,8 +378,9 @@ type          = "Number" | "Bool" | "Position" | "Actor"
               | "ActionKind" | "Direction" | "TileKind"
               | "Outcome" | "Transition" ;
 block         = "{", { statement }, "}" ;
-statement     = let_statement | if_statement | return_statement ;
-let_statement = "let", identifier, ":", type, "=", expression, ";" ;
+statement     = declaration | assignment | if_statement | return_statement ;
+declaration   = ("let" | "var"), identifier, ":", type, "=", expression, ";" ;
+assignment    = identifier, "=", expression, ";" ;
 if_statement  = "if", expression, block, [ "else", block ] ;
 return_statement = "return", expression, ";" ;
 expression    = literal | constant | field_access | function_call
@@ -393,6 +394,8 @@ field_access  = identifier, { ".", identifier } ;
 Précédence, de la plus forte à la plus faible : accès/appel, unaire `!` et `-`, multiplication et division, addition et soustraction, comparaisons, égalité, `&&`, puis `||`. Les opérateurs booléens court-circuitent. Aucun cast implicite n’existe ; les littéraux numériques sont des `Number`.
 
 Chaque fonction doit retourner une valeur sur tous ses chemins atteignables. `reward` accepte exactement un paramètre `Transition` et renvoie `Number`. Les surcharges, fonctions anonymes et valeurs de fonction n’existent pas.
+
+Dans les profils `reward` et `choose`, une affectation cible une variable `var` déjà déclarée dans une portée visible et conserve son type. La modification d’une variable englobante est visible après la branche. Les déclarations restent locales à leur bloc et chaque appel recrée ses variables.
 
 `Number` est évalué en IEEE 754 double précision. L’optimiseur n’a pas le droit de réassocier les opérations flottantes. Le résultat vérifié est ensuite converti explicitement dans le dtype attendu par le buffer PPO.
 
@@ -425,7 +428,7 @@ Les états `before` et `after`, l’action et les événements appartiennent tou
 
 - boucle ;
 - récursion directe ou indirecte ;
-- mutation ;
+- modification des paramètres, des champs de l’état public ou d’un état persistant ;
 - import ;
 - entrée-sortie, réseau ou système de fichiers ;
 - heure, aléatoire ou environnement système ;
@@ -744,13 +747,31 @@ Une confrontation contient deux manches aller-retour :
 
 Le score total d’une confrontation est compris entre 0 et 2.
 
+Dans la bêta standalone, le joueur publie depuis « Mes agents » un checkpoint
+validé à partir de l’unité 1. La publication ne requiert aucun score ni aucune
+évaluation. Les diagnostics existants servent uniquement à proposer un choix
+par défaut. Toutes les versions exportées, y compris les anciens snapshots
+vérifiables, restent sélectionnables. Seules leurs métadonnées sont partagées.
+
+Le challenger sélectionne une de ses propres publications et une publication
+d’un autre compte actif. La demande part immédiatement en file et compte une
+fois dans le quota du challenger. Les deux versions sont figées. Les résultats
+et les deux replays sont accessibles à tous les comptes connectés dans « PvP ».
+Les historiques personnels des deux participants regroupent les deux manches.
+La purge d’un replay conserve le résultat.
+
 ### 15.3 Arène
 
-Une tentative d’arène contient deux confrontations, donc quatre manches. Chaque confrontation utilise une seed indépendante et son propre aller-retour.
+Dans la bêta standalone, le premier joueur qui réclame le titre vacant avec
+sa publication admissible devient maître. Un défi oppose deux publications
+figées de joueurs différents et contient trois aller-retours sur trois seeds
+distinctes tirées par le serveur. Le challenger prend le titre avec au moins
+3,5 points sur 6. À 3–3, le maître reste en place. Les victoires et les
+égalités en défense sont comptées séparément pendant chaque règne.
 
-- Le challenger remplace le champion avec au moins `2,5 / 4`.
-- À `2 / 4`, le champion reste en place.
-- Toute égalité finale profite au défenseur.
+Le résultat, les six replays et le transfert éventuel du titre sont enregistrés
+ensemble. Les comptes connectés peuvent consulter les résultats et les replays
+de l’arène. Les deux participants les retrouvent aussi dans leurs combats récents.
 
 ## 16. Expériences, branches et artefacts
 

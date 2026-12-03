@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Final
 
 __all__ = [
+    "Assign",
     "Binary",
     "Call",
     "FieldAccess",
@@ -170,6 +171,44 @@ _FIELDS: Final[dict[tuple[str, ...], str]] = {
 
 
 @dataclass(frozen=True, slots=True)
+class LanguageProfile:
+    entrypoint: str
+    input_type: str
+    return_type: str
+    types: frozenset[str]
+    constants: dict[str, str]
+    builtins: dict[str, tuple[tuple[str, ...], str]]
+    fields: dict[tuple[str, ...], str]
+
+
+REWARD_PROFILE = LanguageProfile(
+    "reward", "Transition", "Number", _TYPES, _CONSTANT_TYPES, _BUILTINS, _FIELDS
+)
+DECISION_PROFILE = LanguageProfile(
+    "choose",
+    "Decision",
+    "ActionKind",
+    (_TYPES - {"Transition", "Outcome"}) | {"Decision"},
+    {name: kind for name, kind in _CONSTANT_TYPES.items() if kind != "Outcome"},
+    {
+        **{
+            name: signature
+            for name, signature in _BUILTINS.items()
+            if "Transition" not in signature[0]
+        },
+        "is_legal": (("Decision", "ActionKind"), "Bool"),
+        "position": (("Number", "Number"), "Position"),
+        "row": (("Position",), "Number"),
+        "column": (("Position",), "Number"),
+        "neighbor": (("Position", "Direction"), "Position"),
+        "in_bounds": (("Position",), "Bool"),
+        "step_towards": (("Decision", "Position"), "ActionKind"),
+    },
+    {path[1:]: kind for path, kind in _FIELDS.items() if path[0] == "before"},
+)
+
+
+@dataclass(frozen=True, slots=True)
 class Span:
     """A stable one-based source position for a diagnostic."""
 
@@ -252,6 +291,14 @@ class Let:
     type_name: str
     expression: Expression
     span: Span
+    mutable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Assign:
+    name: str
+    expression: Expression
+    span: Span
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,7 +315,7 @@ class Return:
     span: Span
 
 
-type Statement = Let | If | Return
+type Statement = Let | Assign | If | Return
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,7 +405,8 @@ def _tokens(source: str) -> tuple[Token, ...]:
 
 
 class _Parser:
-    def __init__(self, source: str) -> None:
+    def __init__(self, source: str, profile: LanguageProfile) -> None:
+        self.profile = profile
         self.tokens = _tokens(source)
         self.index = 0
         self.nodes = 0
@@ -390,7 +438,7 @@ class _Parser:
 
     def _type(self) -> str:
         token = self._identifier()
-        if token.value not in _TYPES:
+        if token.value not in self.profile.types:
             raise RewardParseError("REWARD_PARSE_SYNTAX", token.span, "unknown type")
         return token.value
 
@@ -438,8 +486,15 @@ class _Parser:
         return tuple(statements)
 
     def _statement(self) -> Statement:
-        if self.current.value == "let":
-            span = self._advance().span
+        if self.current.kind == "identifier" and self.tokens[self.index + 1].value == "=":
+            target = self._identifier()
+            self._expect("=")
+            expression = self._expression()
+            self._expect(";")
+            self._node()
+            return Assign(target.value, expression, target.span)
+        if self.current.value in {"let", "var"}:
+            declaration = self._advance()
             name = self._identifier().value
             self._expect(":")
             type_name = self._type()
@@ -447,7 +502,7 @@ class _Parser:
             expression = self._expression()
             self._expect(";")
             self._node()
-            return Let(name, type_name, expression, span)
+            return Let(name, type_name, expression, declaration.span, declaration.value == "var")
         if self.current.value == "if":
             span = self._advance().span
             condition = self._expression()
@@ -522,12 +577,18 @@ class _Parser:
         return field_access
 
 
-def parse_program(source: str) -> Program:
+def parse_program(source: str, *, profile: LanguageProfile = REWARD_PROFILE) -> Program:
     """Parse source under the V1 lexical and structural resource limits."""
 
     if not isinstance(source, str):
         raise TypeError("reward source must be a string")
-    return _Parser(source).parse()
+    parser = _Parser(source, profile)
+    try:
+        return parser.parse()
+    except RecursionError as error:
+        raise RewardParseError(
+            "REWARD_PARSE_LIMIT", parser.current.span, "syntax nesting exceeds resource limit"
+        ) from error
 
 
 def canonical_source(source: str) -> str:
@@ -557,7 +618,7 @@ def _calls_in_expression(expression: Expression) -> tuple[Call, ...]:
 def _calls_in_statements(statements: tuple[Statement, ...]) -> tuple[Call, ...]:
     calls: list[Call] = []
     for statement in statements:
-        if isinstance(statement, Let | Return):
+        if isinstance(statement, Let | Assign | Return):
             calls.extend(_calls_in_expression(statement.expression))
         elif isinstance(statement, If):
             calls.extend(_calls_in_expression(statement.condition))
@@ -567,13 +628,15 @@ def _calls_in_statements(statements: tuple[Statement, ...]) -> tuple[Call, ...]:
     return tuple(calls)
 
 
-def _field_path(expression: FieldAccess, variables: dict[str, str]) -> tuple[str, ...] | None:
+def _field_path(
+    expression: FieldAccess, variables: dict[str, str], profile: LanguageProfile
+) -> tuple[str, ...] | None:
     fields = [expression.field]
     base = expression.base
     while isinstance(base, FieldAccess):
         fields.append(base.field)
         base = base.base
-    if variables.get(base.value) != "Transition":
+    if variables.get(base.value) != profile.input_type:
         return None
     return tuple(reversed(fields))
 
@@ -582,29 +645,30 @@ def _type_expression(
     expression: Expression,
     variables: dict[str, str],
     functions: dict[str, Function],
+    profile: LanguageProfile,
 ) -> str:
     if isinstance(expression, Literal):
         return "Number"
     if isinstance(expression, Name):
-        value_type = variables.get(expression.value) or _CONSTANT_TYPES.get(expression.value)
+        value_type = variables.get(expression.value) or profile.constants.get(expression.value)
         if value_type is None:
             raise RewardTypeError("REWARD_TYPE_NAME", expression.span, "unknown name")
         return value_type
     if isinstance(expression, FieldAccess):
-        path = _field_path(expression, variables)
-        value_type = _FIELDS.get(path) if path is not None else None
+        path = _field_path(expression, variables, profile)
+        value_type = profile.fields.get(path) if path is not None else None
         if value_type is None:
             raise RewardTypeError("REWARD_TYPE_FIELD", expression.span, "field is not public")
         return value_type
     if isinstance(expression, Unary):
-        operand_type = _type_expression(expression.operand, variables, functions)
+        operand_type = _type_expression(expression.operand, variables, functions, profile)
         unary_expected = "Bool" if expression.operator == "!" else "Number"
         if operand_type != unary_expected:
             raise RewardTypeError("REWARD_TYPE_OPERATOR", expression.span, "invalid unary operand")
         return unary_expected
     if isinstance(expression, Binary):
-        left_type = _type_expression(expression.left, variables, functions)
-        right_type = _type_expression(expression.right, variables, functions)
+        left_type = _type_expression(expression.left, variables, functions, profile)
+        right_type = _type_expression(expression.right, variables, functions, profile)
         if expression.operator in {"+", "-", "*", "/"}:
             if left_type != "Number" or right_type != "Number":
                 raise RewardTypeError(
@@ -628,7 +692,11 @@ def _type_expression(
                 "REWARD_TYPE_OPERATOR", expression.span, "boolean operator needs Bool"
             )
         return "Bool"
-    signature = _BUILTINS.get(expression.name)
+    signature = (
+        None
+        if profile is DECISION_PROFILE and expression.name in functions
+        else profile.builtins.get(expression.name)
+    )
     expected: tuple[str, ...]
     returned: str
     if signature is None:
@@ -640,7 +708,8 @@ def _type_expression(
     else:
         expected, returned = signature
     actual = tuple(
-        _type_expression(argument, variables, functions) for argument in expression.arguments
+        _type_expression(argument, variables, functions, profile)
+        for argument in expression.arguments
     )
     if actual != expected:
         raise RewardTypeError(
@@ -654,31 +723,71 @@ def _block_returns(
     variables: dict[str, str],
     functions: dict[str, Function],
     return_type: str,
+    profile: LanguageProfile,
+    mutable: frozenset[str] = frozenset(),
 ) -> bool:
     local_variables = dict(variables)
+    local_mutable = set(mutable)
     for statement in statements:
         if isinstance(statement, Let):
             if (
                 statement.name in local_variables
-                or _type_expression(statement.expression, local_variables, functions)
+                or _type_expression(statement.expression, local_variables, functions, profile)
                 != statement.type_name
             ):
+                if statement.mutable:
+                    raise RewardTypeError(
+                        "REWARD_TYPE_VAR", statement.span, "invalid mutable local"
+                    )
                 raise RewardTypeError("REWARD_TYPE_LET", statement.span, "invalid immutable local")
             local_variables[statement.name] = statement.type_name
+            if statement.mutable:
+                local_mutable.add(statement.name)
+        elif isinstance(statement, Assign):
+            if statement.name not in local_variables:
+                raise RewardTypeError(
+                    "REWARD_TYPE_ASSIGN", statement.span, "assignment target is not declared"
+                )
+            if statement.name not in local_mutable:
+                raise RewardTypeError(
+                    "REWARD_TYPE_ASSIGN", statement.span, "assignment target is not a var"
+                )
+            expected = local_variables[statement.name]
+            actual = _type_expression(statement.expression, local_variables, functions, profile)
+            if expected != actual:
+                raise RewardTypeError(
+                    "REWARD_TYPE_ASSIGN", statement.span, f"expected {expected}, got {actual}"
+                )
         elif isinstance(statement, Return):
-            if _type_expression(statement.expression, local_variables, functions) != return_type:
+            if (
+                _type_expression(statement.expression, local_variables, functions, profile)
+                != return_type
+            ):
                 raise RewardTypeError(
                     "REWARD_TYPE_RETURN", statement.span, "return type does not match"
                 )
             return True
         else:
-            if _type_expression(statement.condition, local_variables, functions) != "Bool":
+            if _type_expression(statement.condition, local_variables, functions, profile) != "Bool":
                 raise RewardTypeError("REWARD_TYPE_IF", statement.span, "if condition must be Bool")
+            visible_mutable = frozenset(local_mutable)
             then_returns = _block_returns(
-                statement.then_body, local_variables, functions, return_type
+                statement.then_body,
+                local_variables,
+                functions,
+                return_type,
+                profile,
+                visible_mutable,
             )
             else_returns = (
-                _block_returns(statement.else_body, local_variables, functions, return_type)
+                _block_returns(
+                    statement.else_body,
+                    local_variables,
+                    functions,
+                    return_type,
+                    profile,
+                    visible_mutable,
+                )
                 if statement.else_body is not None
                 else False
             )
@@ -687,7 +796,9 @@ def _block_returns(
     return False
 
 
-def validate_program(program: Program) -> tuple[str, ...]:
+def validate_program(
+    program: Program, *, profile: LanguageProfile = REWARD_PROFILE
+) -> tuple[str, ...]:
     """Check mandatory entrypoint, unique functions and an acyclic call graph.
 
     The returned warnings are deliberately non-blocking V1 diagnostics. Full
@@ -696,19 +807,27 @@ def validate_program(program: Program) -> tuple[str, ...]:
 
     functions: dict[str, Function] = {}
     for function in program.functions:
+        if (
+            profile is DECISION_PROFILE
+            and function.name in profile.builtins
+            and function.name in _BUILTINS
+        ):
+            raise RewardTypeError("REWARD_TYPE_FUNCTION", function.span, "reserved function name")
         if function.name in functions:
             raise RewardTypeError("REWARD_TYPE_FUNCTION", function.span, "duplicate function name")
         functions[function.name] = function
-    reward = functions.get("reward")
+    entrypoint = functions.get(profile.entrypoint)
     if (
-        reward is None
-        or reward.return_type != "Number"
-        or len(reward.parameters) != 1
-        or reward.parameters[0].type_name != "Transition"
+        entrypoint is None
+        or entrypoint.return_type != profile.return_type
+        or len(entrypoint.parameters) != 1
+        or entrypoint.parameters[0].type_name != profile.input_type
     ):
-        span = reward.span if reward is not None else Span(1, 1)
+        span = entrypoint.span if entrypoint is not None else Span(1, 1)
         raise RewardTypeError(
-            "REWARD_TYPE_ENTRYPOINT", span, "expected fn reward(t: Transition) -> Number"
+            "REWARD_TYPE_ENTRYPOINT",
+            span,
+            f"expected fn {profile.entrypoint}(s: {profile.input_type}) -> {profile.return_type}",
         )
     graph = {
         function.name: tuple(
@@ -731,7 +850,7 @@ def validate_program(program: Program) -> tuple[str, ...]:
         visiting.remove(function_name)
         visited.add(function_name)
 
-    visit("reward")
+    visit(profile.entrypoint)
     for function in program.functions:
         visit(function.name)
     call_depth: dict[str, int] = {}
@@ -743,13 +862,13 @@ def validate_program(program: Program) -> tuple[str, ...]:
         call_depth[function_name] = value
         return value
 
-    if depth("reward") > 32:
-        raise RewardTypeError("REWARD_TYPE_LIMIT", reward.span, "call nesting exceeds 32")
+    if depth(profile.entrypoint) > 32:
+        raise RewardTypeError("REWARD_TYPE_LIMIT", entrypoint.span, "call nesting exceeds 32")
     for function in program.functions:
         variables = {parameter.name: parameter.type_name for parameter in function.parameters}
         if len(variables) != len(function.parameters):
             raise RewardTypeError("REWARD_TYPE_FUNCTION", function.span, "duplicate parameter name")
-        if not _block_returns(function.body, variables, functions, function.return_type):
+        if not _block_returns(function.body, variables, functions, function.return_type, profile):
             raise RewardTypeError(
                 "REWARD_TYPE_RETURN", function.span, "not all paths return a value"
             )
@@ -762,7 +881,7 @@ def validate_program(program: Program) -> tuple[str, ...]:
         for callee in graph[function_name]:
             mark(callee)
 
-    mark("reward")
+    mark(profile.entrypoint)
     return tuple(
         f"unreachable function: {function.name}"
         for function in program.functions

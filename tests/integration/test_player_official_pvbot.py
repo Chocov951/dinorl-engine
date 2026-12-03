@@ -217,6 +217,10 @@ def test_official_confrontation_is_owned_atomic_and_charged_once(
         observed = alice.get(f"/api/matches/{round_id}")
         assert observed.status_code == 200
         assert observed.json["result"]["first_actor"] == ("A" if round_index == 0 else "B")
+        assert observed.json["participants"] == {
+            "A": {"name": "Raptor", "player": "alice", "unit": 5},
+            "B": {"name": payload["opponent"]},
+        }
         assert bob.get(f"/api/matches/{round_id}").status_code == 404
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT COUNT(*) FROM jobs WHERE status='completed'").fetchone()[0] == 1

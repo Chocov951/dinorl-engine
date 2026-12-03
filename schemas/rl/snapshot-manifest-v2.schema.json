@@ -164,7 +164,7 @@
           "const": "0.1.0"
         },
         "rules_version": {
-          "const": "1.0.0"
+          "enum": ["1.0.0", "1.1.0"]
         },
         "map_id": {
           "const": "arena_mvp_v1"

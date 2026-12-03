@@ -1,0 +1,90 @@
+<details id="regles-du-jeu" class="reward-documentation">
+<summary>Règles du jeu</summary>
+
+<h3>But du duel</h3>
+<p>Deux raptors s’affrontent. Pour gagner, mettez l’adversaire K.-O. en faisant tomber ses points de vie à zéro, ou obtenez trois points de carcasse. Les points de carcasse comptent uniquement pour la victoire. Ces règles décrivent la version 1.1.0.</p>
+
+<h3>L’arène</h3>
+<p>La grille fait 9 × 9 cases. Les raptors partent de deux coins opposés et se déplacent vers le nord, l’est, le sud ou l’ouest. Deux raptors ne peuvent pas occuper la même case. Les murs, les bords de la grille et la case de l’adversaire bloquent les déplacements volontaires.</p>
+<ul>
+<li><strong>Cases libres</strong> — Traversables et occupables.</li>
+<li><strong>Murs (■)</strong> — Infranchissables. Un bord de grille agit aussi comme un mur en cas de bousculade.</li>
+<li><strong>Boue (≈)</strong> — Le coût d’un pas dépend de la case de départ. Quitter une case de boue coûte 2 PM. Partir d’une autre case coûte 1 PM, même si la destination est dans la boue.</li>
+<li><strong>Carcasses (◈)</strong> — Deux carcasses latérales et une centrale. Leur case reste traversable et occupable quel que soit leur état. Pour obtenir un point, il faut être sur la case et choisir <strong>Se nourrir</strong>.</li>
+</ul>
+
+<h3>Points de vie, endurance et déplacement</h3>
+<table>
+<thead><tr><th scope="col">Ressource</th><th scope="col">Valeur</th><th scope="col">Fonctionnement</th></tr></thead>
+<tbody>
+<tr><th scope="row">Points de vie (PV)</th><td>6 au départ</td><td>Les morsures et collisions font perdre des PV. Aucun soin pendant la partie.</td></tr>
+<tr><th scope="row">Endurance</th><td>5 au départ et au maximum</td><td>Sert à mordre, bousculer ou se nourrir. Se reposer la remet à 5. Elle ne remonte pas entre les tours sans repos.</td></tr>
+<tr><th scope="row">Points de déplacement (PM)</th><td>3 au début de chaque tour</td><td>Servent à se déplacer, mordre ou bousculer. Les PM restants sont perdus en fin de tour.</td></tr>
+<tr><th scope="row">Points de carcasse</th><td>0 au départ</td><td>Une consommation réussie rapporte 1 point. Le troisième point donne la victoire.</td></tr>
+</tbody>
+</table>
+<p>Les PM et l’endurance sont deux réserves distinctes. Si une action exige les deux, il faut payer les deux coûts intégralement.</p>
+
+<h3>Tours, manches et initiative</h3>
+<p>L’initiative est tirée au sort au début d’une partie ordinaire. Le même raptor joue en premier à chaque manche. Une manche comprend son tour, puis celui de son adversaire. Une partie dure au maximum 30 manches, soit 60 tours individuels.</p>
+<p>Au début du tour, le moteur résout les effets différés dans cet ordre :</p>
+<ol>
+<li>Valider la consommation en attente du raptor actif et attribuer son point. Si c’est son troisième point, la partie s’arrête immédiatement.</li>
+<li>Résoudre son repos en attente et remettre son endurance à 5.</li>
+<li>Réactiver la carcasse centrale si sa recharge est terminée.</li>
+<li>Remettre ses PM à 3 et rendre son action principale disponible.</li>
+</ol>
+<p>Vous pouvez jouer au plus une action principale par tour. Il s’agit de <strong>Mordre</strong>, <strong>Bousculer</strong>, <strong>Se nourrir</strong> et <strong>Se reposer</strong>. Vous pouvez faire plusieurs pas autour de votre action principale, tant que les coûts et les conditions le permettent. Avec 0 PM, vous pouvez encore vous nourrir si vous êtes sur une carcasse disponible, avez assez d’endurance et avez gardé votre action principale. Pour passer la main, choisissez <strong>Fin du tour</strong> ou une action qui termine le tour.</p>
+
+<h3>Coût et effet de chaque action</h3>
+<table>
+<thead><tr><th scope="col">Action</th><th scope="col">Coût en PM</th><th scope="col">Coût en endurance</th><th scope="col">Conditions et effet</th><th scope="col">Termine le tour</th></tr></thead>
+<tbody>
+<tr><th scope="row">Se déplacer</th><td>1, ou 2 en quittant la boue</td><td>0</td><td>Avance d’une case adjacente libre, sans utiliser l’action principale.</td><td>Non</td></tr>
+<tr><th scope="row">Mordre</th><td>1</td><td>2</td><td>Action principale. L’adversaire doit être adjacent par un côté. Il perd 2 PV et sa consommation en cours est interrompue.</td><td>Non, sauf fin de partie</td></tr>
+<tr><th scope="row">Bousculer</th><td>1</td><td>1</td><td>Action principale. L’adversaire doit être adjacent par un côté. Il est repoussé jusqu’à deux cases et sa consommation en cours est interrompue.</td><td>Non, sauf fin de partie</td></tr>
+<tr><th scope="row">Se nourrir</th><td>0</td><td>1</td><td>Action principale. Commence une consommation sur la carcasse disponible sous le raptor.</td><td>Oui</td></tr>
+<tr><th scope="row">Se reposer</th><td>0</td><td>0</td><td>Action principale. Disponible tant qu’aucun déplacement volontaire n’a été effectué pendant le tour.</td><td>Oui</td></tr>
+<tr><th scope="row">Fin du tour</th><td>0</td><td>0</td><td>Disponible pendant tout tour actif. Passe la main et fait perdre les PM non dépensés.</td><td>Oui</td></tr>
+</tbody>
+</table>
+<p>Exemple avec 3 PM et 5 d’endurance. Vous faites un pas en terrain libre, mordez un adversaire devenu adjacent, puis faites un autre pas en terrain libre. Vous avez alors 0 PM et 3 d’endurance. Votre action principale a été utilisée par la morsure.</p>
+
+<h3>Mordre et bousculer</h3>
+<p>Une morsure légale inflige immédiatement 2 dégâts. Une bousculade pousse dans la direction qui va de l’attaquant vers la cible. L’attaquant reste sur sa case. La cible avance d’une case à la fois, jusqu’à deux cases.</p>
+<ul>
+<li>Si la première case de poussée est bloquée par un mur ou le bord, la cible reste sur place et perd 1 PV.</li>
+<li>Si seule la seconde case est bloquée, la cible avance d’une case puis perd 1 PV.</li>
+<li>Si la cible entre dans la boue, elle s’arrête sur cette case sans dégât de collision. Si elle était déjà dans la boue, elle peut en être poussée normalement.</li>
+<li>Une bousculade inflige au plus 1 dégât de collision et interrompt une consommation même si la cible reste sur place. Le déplacement forcé ne coûte ni PM ni endurance à la cible.</li>
+</ul>
+
+<h3>Se nourrir et interrompre une consommation</h3>
+<ol>
+<li><strong>Déclencher la consommation.</strong> Placez-vous sur une carcasse latérale disponible ou sur la carcasse centrale active. Avec votre action principale et au moins 1 point d’endurance, choisissez <strong>Se nourrir</strong>. Vous dépensez 1 point d’endurance, les PM restants sont perdus et le tour se termine. Le point de carcasse est encore en attente.</li>
+<li><strong>Passer le tour adverse.</strong> L’adversaire a tout son tour pour vous atteindre et vous mordre ou vous bousculer. Il lui faut encore 1 PM et assez d’endurance pour cette attaque. Une bousculade sans déplacement suffit à interrompre la consommation.</li>
+<li><strong>Résoudre la consommation.</strong> Si le combat continue et que la consommation est toujours en attente au début de votre prochain tour, vous gagnez 1 point. La carcasse latérale est alors retirée définitivement. La centrale commence sa recharge.</li>
+</ol>
+<p>Après une interruption, vous ne recevez aucun point de carcasse et le point d’endurance reste dépensé. La carcasse latérale redevient disponible immédiatement. La carcasse centrale redevient active sans recharge. Passer à côté ou terminer son tour n’interrompt pas la consommation.</p>
+
+<h3>Recharge de la carcasse centrale</h3>
+<p>La carcasse centrale est active, en cours de consommation ou en recharge. Elle rapporte plusieurs points au fil du combat, avec une recharge après chaque consommation réussie. Chaque carcasse latérale ne rapporte qu’un seul point au total.</p>
+<ol>
+<li>A se nourrit au centre et passe la main. B joue son tour d’interruption.</li>
+<li>Si B n’interrompt pas A, A marque au début de son prochain tour. La carcasse entre en recharge à cet instant.</li>
+<li>La carcasse est inactive pendant ce tour de A et pendant le tour suivant de B. On peut toujours occuper ou traverser sa case.</li>
+<li>Au début du tour suivant de A, la carcasse se réactive et peut de nouveau être consommée.</li>
+</ol>
+
+<h3>Se reposer</h3>
+<p>Choisissez <strong>Se reposer</strong> avant tout déplacement volontaire et avec votre action principale disponible. Même un aller-retour sur votre case de départ empêche de vous reposer durant ce tour. Le repos ne coûte rien, termine le tour immédiatement et fait perdre les PM restants.</p>
+<p>Votre endurance reste à sa valeur actuelle pendant le tour adverse, puis remonte à 5 au début de votre prochain tour si le combat continue. Si vous aviez 1 d’endurance en vous reposant, vous en récupérez 4. Une morsure ou une bousculade peut vous faire perdre des PV ou vous déplacer. Le repos reste en attente.</p>
+
+<h3>Victoire, match nul et confrontations officielles</h3>
+<ul>
+<li><strong>K.-O.</strong> — Dès qu’une morsure ou une collision fait tomber les PV adverses à zéro, la partie prend fin. Les effets différés en attente ne sont plus résolus.</li>
+<li><strong>Carcasses</strong> — Le troisième point attribué au début d’un tour donne la victoire avant les actions de ce tour.</li>
+<li><strong>Limite de 30 manches</strong> — Après le dernier tour de la trentième manche, la partie est nulle si personne n’a gagné. Les consommations et les repos encore en attente expirent. Une avance en PV ou en points de carcasse ne départage pas le match.</li>
+<li><strong>Confrontation officielle</strong> — Deux parties sont jouées et chaque adversaire a l’initiative une fois. Au score de la confrontation, une victoire vaut 1 point, un nul ½ point et une défaite 0.</li>
+</ul>
+</details>

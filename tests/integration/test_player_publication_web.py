@@ -35,6 +35,9 @@ def test_legacy_provenance_explained_when_publication_requested(tmp_path: Path) 
     assert response.status_code == 409
     assert "provenance" in response.json["error"].lower()
     assert "privé" in response.json["error"].lower()
+    availability = client.get(f"/api/training/{run}/checkpoints/5/publication-evaluation").json
+    assert availability["can_request"] is False
+    assert "provenance" in availability["reason"].lower()
 
 
 def test_learning_rate_form_does_not_exclude_small_valid_values(tmp_path: Path) -> None:
@@ -91,10 +94,28 @@ def test_training_submit_has_a_distinct_explicit_button(tmp_path: Path) -> None:
     assert [button.get("id") for button in parser.buttons if button.get("type") == "submit"] == [
         "submit-training"
     ]
-    assert (
-        next(button for button in parser.buttons if button.get("id") == "generate-reward")["type"]
-        == "button"
+    assert {button.get("id") for button in parser.buttons} >= {
+        "open-guided-reward",
+        "open-reward-editor",
+    }
+
+
+def test_reward_dialogs_use_separate_forms(tmp_path: Path) -> None:
+    app = create_app(
+        database=tmp_path / "web.sqlite3",
+        training_config=Path("configs/rl/s6.yaml"),
+        training_scheduler=tmp_path / "scheduler.sqlite3",
+        training_root=tmp_path / "runs",
     )
+    page = app.test_client().get("/").get_data(as_text=True)
+    training = page.split('<form id="training-form">', 1)[1].split("</form>", 1)[0]
+    assert 'name="reward_source" hidden' in training
+    assert '<dialog id="guided-reward-dialog"' in page
+    assert '<dialog id="reward-editor-dialog"' in page
+    assert '<form id="guided-reward-form">' in page
+    assert '<form id="reward-editor-form">' in page
+    assert 'name="win"' not in training
+    assert 'id="reward-code"' not in training
 
 
 def test_publication_evaluation_request_and_status_are_private(
@@ -129,25 +150,37 @@ def test_publication_evaluation_request_and_status_are_private(
         headers={**headers, "Idempotency-Key": "training"},
     ).json["run_id"]
     endpoint = f"/api/training/{run}/checkpoints/5/publication-evaluation"
-    assert alice.get(endpoint).json["status"] == "not_evaluated"
+    initial = alice.get(endpoint).json
+    assert initial["status"] == "not_evaluated"
+    assert initial["can_request"] is False
+    assert initial["reason"]
     assert alice.post(endpoint).status_code == 403
     assert bob.get(endpoint).status_code == 404
     monkeypatch.setattr(
         "dinorl_engine.standalone.publication.publication_candidate",
         lambda **kwargs: {"status": "candidate", "checkpoint_sha256": "a" * 64},
     )
+    assert alice.get(endpoint).json["can_request"] is True
     assert alice.post(endpoint, headers=headers).status_code == 202
     assert alice.get(endpoint).json["status"] == "pending"
+    assert alice.get(endpoint).json["can_request"] is False
     assert bob.get(endpoint).status_code == 404
-    monkeypatch.setattr(
-        "dinorl_engine.standalone.publication._verified_player_report",
-        lambda **kwargs: ({}, "b" * 64),
-    )
     snapshot_endpoint = f"/api/training/{run}/checkpoints/5/snapshots"
-    assert alice.post(snapshot_endpoint).status_code == 403
-    assert bob.post(snapshot_endpoint, headers={"X-CSRF-Token": "invalid"}).status_code == 403
-    response = alice.post(snapshot_endpoint, headers={**headers, "Idempotency-Key": "publish"})
-    assert response.status_code == 202
+    assert alice.post(snapshot_endpoint, headers=headers).status_code == 404
+    snapshot_id = "snapshot-" + "a" * 32
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE player_publication_evaluations SET status='completed',"
+            "report_json=? WHERE run_id=? AND unit=5",
+            ('{"gate":{"status":"eligible"}}', run),
+        )
+        db.execute(
+            "INSERT INTO player_snapshot_requests "
+            "(snapshot_id,owner,request_key,run_id,unit,evaluation_sha256,created_at,status) "
+            "VALUES (?,'alice','auto',?,5,?,'2026-01-01T00:00:00Z','pending')",
+            (snapshot_id, run, "b" * 64),
+        )
+    assert alice.get(endpoint).json["snapshot"] == {"id": snapshot_id, "status": "pending"}
     assert alice.get("/api/snapshots").json[0]["status"] == "pending"
     assert bob.get("/api/snapshots").json == []
     with bob.session_transaction() as session:
@@ -156,7 +189,7 @@ def test_publication_evaluation_request_and_status_are_private(
         bob.post(
             "/api/published-private-matches",
             json={
-                "snapshot_id": response.json["snapshot_id"],
+                "snapshot_id": snapshot_id,
                 "opponent": "random-legal-v1",
                 "seed": 20,
             },

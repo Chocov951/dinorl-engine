@@ -20,23 +20,27 @@ def _environment() -> DinoRLEnv:
     return env
 
 
-def test_feed_pays_endurance_starts_pending_consumption_and_ends_turn() -> None:
+@pytest.mark.parametrize("initial_endurance", [1, 5])
+def test_feed_pays_endurance_starts_pending_consumption_and_ends_turn(
+    initial_endurance: int,
+) -> None:
     env = _environment()
     actor = env.state.raptor(Actor.A)
+    actor.endurance = initial_endurance
 
     assert env.legal_actions()[Action.FEED] is True
     transition = env.step(Action.FEED)
 
     assert transition.action is Action.FEED
     assert transition.actor is Actor.A
-    assert transition.cost == ActionCost(movement=0, endurance=2)
+    assert transition.cost == ActionCost(movement=0, endurance=1)
     assert [effect.type for effect in transition.effects] == [
         "consumption_started",
         "turn_ended",
     ]
     assert transition.effects[0].carcass_id == "carcass_center"
     assert transition.turn_ended is True
-    assert actor.endurance == 3
+    assert actor.endurance == initial_endurance - 1
     assert actor.movement_points == 0
     assert actor.main_action_available is False
     assert actor.carcass_score == 0
@@ -74,7 +78,7 @@ def _move_off_carcass(env: DinoRLEnv) -> None:
 
 
 def _remove_endurance(env: DinoRLEnv) -> None:
-    env.state.raptor(Actor.A).endurance = 1
+    env.state.raptor(Actor.A).endurance = 0
 
 
 def _consume_main_action(env: DinoRLEnv) -> None:

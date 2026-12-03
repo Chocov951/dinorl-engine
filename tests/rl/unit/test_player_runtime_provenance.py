@@ -156,6 +156,7 @@ def test_runtime_change_during_unit_prevents_checkpoint_and_debit(monkeypatch) -
     runner = object.__new__(AtomicPPOUnitRunner)
     runner._model = object()
     runner._environment = object()
+    runner._recovery_metadata = None
     monkeypatch.setattr(
         "dinorl_engine.rl.training.runner.train_one_unit", lambda *a, **k: SimpleNamespace()
     )

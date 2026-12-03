@@ -51,11 +51,14 @@ def response_validator() -> Draft202012Validator:
     )
 
 
+@pytest.mark.parametrize("rules_version", ["1.0.0", "1.1.0"])
 def test_valid_request_returns_a_schema_valid_hashed_replay(
     client: FlaskClient,
     valid_request: JsonObject,
     response_validator: Draft202012Validator,
+    rules_version: str,
 ) -> None:
+    valid_request["rules_version"] = rules_version
     response = client.post(SIMULATE_PATH, json=valid_request, headers=AUTHORIZATION)
 
     assert response.status_code == 200
@@ -65,6 +68,7 @@ def test_valid_request_returns_a_schema_valid_hashed_replay(
     assert list(response_validator.iter_errors(payload)) == []
     assert payload["request_id"] == valid_request["request_id"]
     assert payload["replay"] is not None
+    assert payload["rules_version"] == payload["replay"]["rules_version"] == rules_version
     canonical_replay = json.dumps(
         payload["replay"],
         ensure_ascii=False,

@@ -1,0 +1,57 @@
+<h2>Bots d’entraînement</h2>
+<section aria-labelledby="training-bots-title">
+  <div class="agents-heading">
+    <h3 id="training-bots-title">Bots</h3>
+    <button id="add-training-bot" class="icon-button" type="button" aria-label="Créer un bot" aria-haspopup="dialog">+</button>
+  </div>
+  <ul id="training-bot-list"></ul>
+  <details><summary>Derniers matchs d’essai</summary><ul id="training-bot-trials"></ul></details>
+</section>
+<section aria-labelledby="training-pools-title">
+  <div class="agents-heading">
+    <h3 id="training-pools-title">Pools</h3>
+    <button id="add-training-pool" class="icon-button" type="button" aria-label="Créer un pool" aria-haspopup="dialog">+</button>
+  </div>
+  <ul id="training-pool-list"></ul>
+</section>
+<p id="training-bot-feedback" role="status"></p>
+<dialog id="training-bot-editor" class="reward-dialog" aria-labelledby="training-bot-editor-title">
+  <h3 id="training-bot-editor-title">Programme du bot</h3>
+  <form id="training-bot-editor-form">
+    <label>Nom <input name="name" maxlength="80" required></label>
+    <label for="training-bot-code">Code du programme</label>
+    <div class="dsl-editor" data-catalog="{{ dsl_catalogs.choose | tojson | forceescape }}">
+      <pre aria-hidden="true"></pre>
+      <textarea id="training-bot-code" name="source" rows="12" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="training-bot-editor-status" required></textarea>
+    </div>
+    <p id="training-bot-editor-status" role="status"></p>
+    <button type="button" data-close-editor>Annuler</button>
+    <button id="verify-training-bot-code" type="button">Vérifier la syntaxe</button>
+    <button type="submit">Enregistrer le programme</button>
+  </form>
+</dialog>
+<dialog id="training-pool-editor" class="reward-dialog" aria-labelledby="training-pool-editor-title">
+  <h3 id="training-pool-editor-title">Composition du pool</h3>
+  <form id="training-pool-editor-form">
+    <label>Nom <input name="name" maxlength="80" required></label>
+    <fieldset id="training-pool-members"><legend>Bots du pool</legend></fieldset>
+    <p id="training-pool-editor-status" role="status"></p>
+    <button type="button" data-close-editor>Annuler</button>
+    <button type="submit">Enregistrer le pool</button>
+  </form>
+</dialog>
+<dialog id="training-item-rename" class="reward-dialog" aria-labelledby="training-item-rename-title">
+  <h3 id="training-item-rename-title">Renommer</h3>
+  <form id="training-item-rename-form">
+    <label>Nouveau nom <input name="name" maxlength="80" required></label>
+    <p id="training-item-rename-status" role="status"></p>
+    <button type="button" data-close-editor>Annuler</button>
+    <button type="submit">Enregistrer</button>
+  </form>
+</dialog>
+<dialog id="training-bot-version" class="reward-dialog" aria-labelledby="training-bot-version-title">
+  <h3 id="training-bot-version-title">Programme enregistré</h3>
+  <p data-version-summary></p>
+  <pre></pre>
+  <button id="close-training-bot-version" type="button">Fermer</button>
+</dialog>

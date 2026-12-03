@@ -69,7 +69,9 @@ def _carcass_view(snapshot: PublicSnapshot) -> dict[str, object]:
     return values
 
 
-def _view(snapshot: PublicSnapshot, learner: Actor, first_actor: Actor) -> dict[str, object]:
+def _view(
+    snapshot: PublicSnapshot, learner: Actor, first_actor: Actor, *, include_pm: bool = False
+) -> dict[str, object]:
     raptors = snapshot["raptors"]
     if not isinstance(raptors, Mapping):
         raise RuntimeError("public snapshot raptors are invalid")
@@ -82,8 +84,11 @@ def _view(snapshot: PublicSnapshot, learner: Actor, first_actor: Actor) -> dict[
     active_actor = snapshot["active_actor"]
     if not isinstance(active_actor, str) or active_actor not in Actor.__members__:
         raise RuntimeError("public snapshot active actor is invalid")
+    own_view = _raptor_view(own, own=True)
+    if include_pm:
+        own_view["movement_points"] = own["movement_points"]
     return {
-        "self": _raptor_view(own, own=True),
+        "self": own_view,
         "opponent": _raptor_view(opponent, own=False),
         "round": snapshot["round"],
         "turn": snapshot["turn"],

@@ -19,7 +19,7 @@ from sb3_contrib import MaskablePPO
 from dinorl_engine.core.constants import (
     ACTION_VERSION,
     ENGINE_VERSION,
-    RULES_VERSION,
+    LEGACY_RULES_VERSION,
 )
 from dinorl_engine.rl.env.single_agent import DinoRLSingleAgentEnv
 from dinorl_engine.rl.policies.local_mlp_v2 import LocalMLPV2Architecture
@@ -333,7 +333,7 @@ def create_zero_starter(directory: Path, *, seed: int) -> dict[str, Any]:
         "purpose": "beta-player-initialization",
         "contracts": {
             "engine_version": ENGINE_VERSION,
-            "rules_version": RULES_VERSION,
+            "rules_version": LEGACY_RULES_VERSION,
             "action_version": ACTION_VERSION,
             "observation_version": OBSERVATION_VERSION,
         },
@@ -478,7 +478,7 @@ def _registry_entry(
         "engine_version": ENGINE_VERSION,
         "observation_version": OBSERVATION_VERSION,
         "action_version": ACTION_VERSION,
-        "rules_version": RULES_VERSION,
+        "rules_version": LEGACY_RULES_VERSION,
         "relative_or_external_location": location,
         "availability": "local-present" if present else "missing",
         "tags": list(tags),

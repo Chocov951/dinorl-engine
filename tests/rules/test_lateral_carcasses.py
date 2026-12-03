@@ -53,7 +53,7 @@ def test_interrupted_lateral_carcass_remains_available_for_retry() -> None:
 
     assert env.state.lateral_carcasses[1].status == "available"
     assert actor.carcass_score == 0
-    assert actor.endurance == 3
+    assert actor.endurance == 4
 
     env.step(Action.END_TURN)
     assert env.state.active_actor is Actor.A

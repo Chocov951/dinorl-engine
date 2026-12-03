@@ -369,7 +369,9 @@ def test_player_training_submission_and_status_are_private(tmp_path: Path) -> No
     assert response.status_code == 202
     run_id = response.json["run_id"]
     assert alice.get(f"/api/training/{run_id}").json["status"] == "pending_dispatch"
-    assert alice.get("/api/training").json[0]["run_id"] == run_id
+    listed = alice.get("/api/training").json[0]
+    assert listed["run_id"] == run_id
+    assert listed["agent_name"] == agent["name"]
     assert (
         alice.post(
             f"/api/agents/{agent['id']}/training", json={"seed": 20, "units": 3}, headers=headers

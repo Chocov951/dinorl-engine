@@ -100,6 +100,9 @@ Depuis la racine du dépôt, après installation :
 Ouvrir `http://127.0.0.1:5000/`. Choisir deux bots scriptés et une seed,
 puis lancer le combat et utiliser le lecteur. L'historique local conserve les
 combats dans la base SQLite `src/instance/matches.sqlite3`.
+L’onglet **Documentation** contient les références du langage de récompense
+et du profil de décision des bots, dont les coordonnées, le terrain et
+`step_towards` pour contourner les murs.
 Cette commande lance le mode local sans authentification et écoute uniquement sur
 la machine. Le mode bêta avec comptes et protections utilise une configuration
 distincte ; voir `deploy/STANDALONE-BETA.md`.
@@ -115,6 +118,15 @@ consoles depuis la racine du dépôt :
 ```powershell
 .\.venv\Scripts\python.exe -m dinorl_engine.standalone.training_worker --database src\instance\matches.sqlite3 --scheduler src\instance\rl-scheduler.sqlite3 --root src\instance\rl-runs --config configs\rl\s6.yaml
 ```
+
+Dans **Mes agents → Entraînement → Adversaires d’entraînement**, choisis
+**Self-play** pour opposer l’agent à une copie figée de ses poids. La première
+partie utilise les poids du starter ou du checkpoint de départ. Après chaque
+unité validée, les nouvelles parties utilisent le dernier checkpoint validé.
+Les parties en cours conservent leur adversaire et son tirage aléatoire lors
+d’une interruption. La création d’une branche en self-play recharge les poids
+de départ et initialise de nouvelles parties et un nouvel optimiseur. Les
+diagnostics utilisent les adversaires de référence habituels.
 
 Le worker traite réellement toutes les demandes en attente des bases indiquées,
 y compris les entraînements et les évaluations. Vérifier ces files avant de le

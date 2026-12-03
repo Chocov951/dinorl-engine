@@ -268,4 +268,10 @@ configuration pertinente sans secrets, la commande, le résultat et le verdict.
     une migration explicitement conçue et vérifiée. Le déplacement ne garantit
     pas une reprise exacte entre systèmes ou versions de dépendances différents.
 
+11. **Bots d’entraînement**. Avant la première mise à jour, terminer les demandes
+    en cours et capturer la provenance de l’ancienne installation. Sur une copie
+    Ubuntu, vérifier le chargement d’un ancien checkpoint avec un optimiseur neuf,
+    la reprise d’un run à pool figé et le retour arrière coordonné. Suivre la
+    [recette de déploiement des bots](BOTS-ENTRAINEMENT-DEPLOIEMENT.md).
+
 Le lancement du premier groupe suit les trois étapes en tête de ce document.

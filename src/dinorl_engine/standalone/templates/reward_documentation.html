@@ -1,0 +1,275 @@
+<details class="reward-documentation">
+<summary>Langage de récompense</summary>
+
+<p>Référence de <code>reward-dsl-v1</code> et de son catalogue <code>reward-catalog-v1</code>.
+Le programme choisit la récompense numérique utilisée par l’agent pendant son entraînement. Le moteur détermine
+toujours les actions légales et le résultat du combat. Le formulaire guidé produit le même langage que l’éditeur
+de code.</p>
+
+<h3>Quand le programme est exécuté</h3>
+<p>Le moteur appelle <code>reward</code> après une action résolue, avec l’état avant, l’état après et les effets
+automatiques déclenchés par cette action. Un pas d’apprentissage additionne la récompense de l’action de
+l’agent et celles des actions adverses jouées avant de lui rendre la main. Les actions adverses exécutées
+pendant la réinitialisation de l’épisode ne sont pas comptées. <code>SELF</code> désigne toujours l’agent entraîné,
+même quand c’est l’adversaire qui agit.</p>
+
+<h3>Écrire un programme</h3>
+<p>Déclarez une fonction <code>fn reward(t: Transition) -&gt; Number</code>. Le nom du paramètre est libre.
+Les fonctions auxiliaires peuvent être déclarées dans n’importe quel ordre. Chaque fonction doit retourner
+une valeur du type déclaré sur tous ses chemins. Il faut donner un type à chaque paramètre, variable et valeur de retour.</p>
+<pre><code>programme   = fonction+
+fonction    = "fn" nom "(" [ paramètre { "," paramètre } ] ")" "-&gt;" type bloc
+paramètre   = nom ":" type
+bloc        = "{" { instruction } "}"
+instruction = ("let" | "var") nom ":" type "=" expression ";"
+            | nom "=" expression ";"
+            | "if" expression bloc [ "else" bloc ]
+            | "return" expression ";"
+expression  = nombre | nom | nom "." nom { "." nom }
+            | nom "(" [ expression { "," expression } ] ")"
+            | "(" expression ")" | opérateur_unaire expression
+            | expression opérateur_binaire expression</code></pre>
+<ul>
+<li>Les identifiants sont sensibles à la casse. Utilisez les lettres ASCII, les chiffres et <code>_</code>.
+Le premier caractère doit être une lettre ou <code>_</code>. Les commentaires <code>//</code> courent jusqu’à la fin de la ligne.</li>
+<li>Écrivez les nombres en base 10 avec au moins un chiffre avant le point et après s’il y en a un.
+<code>0</code>, <code>0.05</code> et <code>-1.0</code> sont valides. La notation <code>.05</code>, <code>1.</code> et
+la notation scientifique <code>1e-2</code> ne sont pas acceptées dans le source. Le signe négatif est un opérateur unaire.</li>
+<li><code>let</code> déclare une variable locale immuable. <code>var</code> déclare une variable locale
+réassignable après son initialisation. La déclaration reste visible jusqu’à la fin du bloc et dans ses sous-blocs.
+Une affectation <code>nom = expression;</code> exige une <code>var</code> visible et une expression du même type.
+Une affectation dans un <code>if</code> peut modifier une variable déclarée dans le bloc englobant.
+Les variables locales sont recréées à chaque appel et les paramètres restent en lecture seule.
+Un nom déjà visible comme variable ou paramètre ne peut pas être redéclaré.
+Les noms de fonctions et, dans une fonction, de paramètres sont uniques. Réservez les noms des fonctions intégrées
+et des constantes pour éviter les collisions.</li>
+<li><code>if</code> exige un <code>Bool</code>. Les accolades sont requises. <code>else</code> est facultatif et
+attend un bloc. Pour enchaîner des conditions, placez le second <code>if</code> dans ce bloc. Le point-virgule
+termine chaque déclaration, affectation et <code>return</code>.</li>
+<li>La V1 interdit les boucles, la récursion directe ou indirecte, la modification des champs de la transition, les imports, les chaînes,
+les collections définies par le joueur, les fonctions comme valeurs, les appels dynamiques, la réflexion,
+l’allocation dynamique et l’accès à l’heure, à l’aléatoire, aux fichiers, au réseau ou au système.</li>
+</ul>
+
+<h3>Types et constantes</h3>
+<table>
+<thead><tr><th scope="col">Type</th><th scope="col">Valeurs et usage</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>Number</code></th><td>Nombre à virgule flottante en double précision IEEE 754. L’ordre des opérations du source est conservé.</td></tr>
+<tr><th scope="row"><code>Bool</code></th><td>Résultat d’une comparaison, d’un champ booléen ou d’une fonction prédicat.
+Pas de littéraux <code>true</code> ou <code>false</code> en V1. Pour une constante booléenne, utilisez par exemple <code>1 == 1</code> ou <code>1 == 0</code>.</td></tr>
+<tr><th scope="row"><code>Position</code></th><td>Position sur la grille (ligne, colonne), lue dans un champ du programme de récompense. Les fonctions de construction et de déplacement de coordonnées sont disponibles dans le profil <code>choose</code> des bots d’entraînement.
+Elle peut être conservée dans un <code>let</code>, comparée ou passée à une fonction. Le langage ne fournit ni constructeur ni accès aux coordonnées.</td></tr>
+<tr><th scope="row"><code>Actor</code></th><td><code>SELF</code>, <code>OPPONENT</code>.</td></tr>
+<tr><th scope="row"><code>ActionKind</code></th><td><code>MOVE_NORTH</code>, <code>MOVE_EAST</code>, <code>MOVE_SOUTH</code>,
+<code>MOVE_WEST</code>, <code>BITE</code>, <code>SHOVE</code>, <code>FEED</code>, <code>REST</code>, <code>END_TURN</code>.</td></tr>
+<tr><th scope="row"><code>Direction</code></th><td><code>NORTH</code>, <code>EAST</code>, <code>SOUTH</code>,
+<code>WEST</code>, <code>NO_DIRECTION</code>.</td></tr>
+<tr><th scope="row"><code>TileKind</code></th><td><code>EMPTY</code>, <code>WALL</code>, <code>MUD</code>, <code>CARCASS</code>.</td></tr>
+<tr><th scope="row"><code>Outcome</code></th><td><code>ONGOING</code> (en cours), <code>WIN</code> (victoire de l’agent),
+<code>LOSS</code> (défaite de l’agent), <code>DRAW</code> (nul).</td></tr>
+<tr><th scope="row"><code>Transition</code></th><td>Valeur publique de l’action résolue. Elle peut être passée à une
+fonction ou liée à une variable immuable. Ses vues intermédiaires telles que <code>t.before</code> ou
+<code>t.before.self</code> ne sont pas des valeurs du langage.</td></tr>
+</tbody>
+</table>
+
+<h3>Opérateurs</h3>
+<p>Précédence de la plus forte à la plus faible. Les opérateurs binaires de même niveau s’associent à gauche.
+Les parenthèses modifient le groupement. Aucune conversion implicite n’est effectuée.</p>
+<table>
+<thead><tr><th scope="col">Opérateurs</th><th scope="col">Règle</th></tr></thead>
+<tbody>
+<tr><td>Champs, appels, parenthèses</td><td>Appel par nom avec le nombre et les types exacts d’arguments.
+Un accès à un champ part d’une variable de type <code>Transition</code>.</td></tr>
+<tr><td><code>!</code> et <code>-</code> unaires</td><td>Respectivement négation de <code>Bool</code> et de <code>Number</code>.</td></tr>
+<tr><td><code>*</code>, <code>/</code></td><td>Deux <code>Number</code>, résultat <code>Number</code>.</td></tr>
+<tr><td><code>+</code>, <code>-</code></td><td>Deux <code>Number</code>, résultat <code>Number</code>.</td></tr>
+<tr><td><code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></td><td>Deux <code>Number</code>, résultat <code>Bool</code>.</td></tr>
+<tr><td><code>==</code>, <code>!=</code></td><td>Deux valeurs de même type, résultat <code>Bool</code>. L’égalité numérique est exacte.</td></tr>
+<tr><td><code>&amp;&amp;</code></td><td>Deux <code>Bool</code>. Le second n’est évalué que si le premier est vrai.</td></tr>
+<tr><td><code>||</code></td><td>Deux <code>Bool</code>. Le second n’est évalué que si le premier est faux.</td></tr>
+</tbody>
+</table>
+
+<h3>Champs de la transition</h3>
+<p>Le programme de récompense observe une <code>Transition</code>. Il peut lire l’état public avant l’action
+avec <code>t.before</code> et après l’action avec <code>t.after</code>. <strong>Pour chaque lecture d’un champ d’état,
+il faut toujours préciser le moment.</strong> Le tableau donne les chemins abrégés. Par exemple,
+<code>self.position</code> s’écrit <code>t.before.self.position</code> ou <code>t.after.self.position</code>
+dans le code. De même, <code>t.before.opponent.position</code> donne la position de l’adversaire avant l’action.
+Le nom <code>t</code> correspond au paramètre de votre fonction.</p>
+<table>
+<thead><tr><th scope="col">Champ d’état après <code>t.before.</code> ou <code>t.after.</code></th><th scope="col">Type</th><th scope="col">Signification</th></tr></thead>
+<tbody>
+<tr><td><code>round</code></td><td><code>Number</code></td><td>Numéro de manche.</td></tr>
+<tr><td><code>turn</code></td><td><code>Number</code></td><td>Numéro de tour individuel.</td></tr>
+<tr><td><code>active_actor</code></td><td><code>Actor</code></td><td>Acteur actif au moment de la vue.</td></tr>
+<tr><td><code>initiative</code></td><td><code>Actor</code></td><td>Acteur qui a joué en premier dans le combat.</td></tr>
+<tr><td><code>self.position</code>, <code>opponent.position</code></td><td><code>Position</code></td><td>Position des raptors.</td></tr>
+<tr><td><code>self.hp</code>, <code>opponent.hp</code></td><td><code>Number</code></td><td>Points de vie.</td></tr>
+<tr><td><code>self.endurance</code>, <code>opponent.endurance</code></td><td><code>Number</code></td><td>Endurance.</td></tr>
+<tr><td><code>self.carcass_score</code>, <code>opponent.carcass_score</code></td><td><code>Number</code></td><td>Points de carcasse.</td></tr>
+<tr><td><code>self.movement_points</code></td><td><code>Number</code></td><td>PM restants. La spécification et le compilateur
+prévoient ce champ, mais la transition produite actuellement l’omet. Le lire en jeu déclenche
+<code>REWARD_RUNTIME_FIELD</code>. Utilisez <code>t.action.movement_cost</code> si vous cherchez le coût de l’action.</td></tr>
+<tr><td><code>self.main_action_available</code></td><td><code>Bool</code></td><td>L’action principale est encore disponible.</td></tr>
+<tr><td><code>self.voluntary_move_done</code></td><td><code>Bool</code></td><td>Un déplacement volontaire a déjà été effectué pendant le tour.</td></tr>
+<tr><td><code>opponent.consumption_pending</code></td><td><code>Bool</code></td><td>Nutrition adverse en attente de résolution.</td></tr>
+<tr><td><code>opponent.rest_pending</code></td><td><code>Bool</code></td><td>Repos adverse en attente de résolution.</td></tr>
+{% for carcass in ("carcass_left_a", "carcass_center", "carcass_left_b") %}
+<tr><td><code>carcasses.{{ carcass }}.position</code></td><td><code>Position</code></td><td>Emplacement de la carcasse <code>{{ carcass }}</code>.</td></tr>
+<tr><td><code>carcasses.{{ carcass }}.available</code></td><td><code>Bool</code></td><td>Carcasse marquée disponible ou active.</td></tr>
+<tr><td><code>carcasses.{{ carcass }}.reactivation_delay</code></td><td><code>Number</code></td><td>Tours individuels restants avant réactivation
+lorsqu’un tour de réactivation est prévu. Zéro en l’absence de délai.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p>Les champs qui décrivent l’action résolue ou l’issue se lisent directement sur la transition.
+Par exemple, utilisez <code>t.action.kind</code> pour l’action et <code>t.outcome</code> pour l’issue.</p>
+<table>
+<thead><tr><th scope="col">Champ après <code>t.</code></th><th scope="col">Type</th><th scope="col">Signification</th></tr></thead>
+<tbody>
+<tr><td><code>action.actor</code></td><td><code>Actor</code></td><td>Auteur de l’action résolue.</td></tr>
+<tr><td><code>action.kind</code></td><td><code>ActionKind</code></td><td>Nature de l’action résolue.</td></tr>
+<tr><td><code>action.direction</code></td><td><code>Direction</code></td><td>Direction moteur de <code>MOVE_…</code>, sinon <code>NO_DIRECTION</code>.</td></tr>
+<tr><td><code>action.movement_cost</code></td><td><code>Number</code></td><td>Coût réel en PM de l’action.</td></tr>
+<tr><td><code>action.endurance_cost</code></td><td><code>Number</code></td><td>Coût réel en endurance de l’action.</td></tr>
+<tr><td><code>action.success</code></td><td><code>Bool</code></td><td>Vrai sur les actions résolues fournies par le moteur.
+Pour distinguer une morsure qui touche d’une tentative, utilisez <code>bite_hit</code>.</td></tr>
+<tr><td><code>outcome</code></td><td><code>Outcome</code></td><td>Issue après cette action, dans la perspective de l’agent entraîné.</td></tr>
+</tbody>
+</table>
+<p>La carte est accessible via les fonctions spatiales. Les événements et la cause de fin sont accessibles via les
+fonctions ci-dessous. Le catalogue ne fournit pas de champs directs pour les murs, la boue, le masque d’actions,
+les PM adverses, l’identité du bot, l’historique ou son prochain choix.</p>
+
+<h3>Fonctions intégrées</h3>
+<p>Dans les signatures, <code>t</code> est de type <code>Transition</code> et <code>acteur</code> de type <code>Actor</code>.
+Les prédicats événementiels valent faux si l’événement est absent. Les compteurs valent alors zéro.
+Les effets automatiques de fin ou de début de tour peuvent apparaître sur l’action qui les déclenche.</p>
+<table>
+<thead><tr><th scope="col">Signature</th><th scope="col">Retour</th><th scope="col">Comportement</th></tr></thead>
+<tbody>
+<tr><td><code>min(a: Number, b: Number)</code></td><td><code>Number</code></td><td>Le plus petit des deux nombres.</td></tr>
+<tr><td><code>max(a: Number, b: Number)</code></td><td><code>Number</code></td><td>Le plus grand des deux nombres.</td></tr>
+<tr><td><code>abs(x: Number)</code></td><td><code>Number</code></td><td>Valeur absolue.</td></tr>
+<tr><td><code>clamp(x: Number, bas: Number, haut: Number)</code></td><td><code>Number</code></td><td>Calcule <code>min(max(x, bas), haut)</code>. Passez les bornes dans l’ordre croissant.</td></tr>
+<tr><td><code>manhattan(a: Position, b: Position)</code></td><td><code>Number</code></td><td>Somme des écarts absolus de ligne et de colonne, sans tenir compte des obstacles.</td></tr>
+<tr><td><code>path_steps(a: Position, b: Position)</code></td><td><code>Number</code></td><td>Nombre minimal de pas orthogonaux sans traverser les murs. La boue ne modifie pas ce nombre.</td></tr>
+<tr><td><code>movement_cost(a: Position, b: Position)</code></td><td><code>Number</code></td><td>Coût minimal en PM d’un chemin orthogonal. Quitter une case de boue coûte 2 PM par pas. Quitter une autre case en coûte 1.</td></tr>
+<tr><td><code>is_adjacent(a: Position, b: Position)</code></td><td><code>Bool</code></td><td>Vrai si la distance de Manhattan vaut 1.</td></tr>
+<tr><td><code>tile_at(p: Position)</code></td><td><code>TileKind</code></td><td>Terrain statique à cette position. Pour la disponibilité d’une carcasse, lisez son champ <code>available</code>.</td></tr>
+<tr><td><code>is_legal(t, action: ActionKind)</code></td><td><code>Bool</code></td><td>La touche d’action est autorisée par le masque moteur de l’acteur qui jouait dans <code>t.before</code>. Les directions sont celles du moteur.</td></tr>
+<tr><td><code>damage_dealt(t, acteur)</code></td><td><code>Number</code></td><td>PV de dégâts infligés par cet acteur sur la transition. Pour comptabiliser les dégâts reçus par son agent, lire <code>damage_dealt(t, OPPONENT)</code>.</td></tr>
+<tr><td><code>bite_attempted(t, acteur)</code></td><td><code>Bool</code></td><td>Cet acteur a tenté une morsure.</td></tr>
+<tr><td><code>bite_hit(t, acteur)</code></td><td><code>Bool</code></td><td>La morsure de cet acteur a produit un effet de dégâts.</td></tr>
+<tr><td><code>shove_attempted(t, acteur)</code></td><td><code>Bool</code></td><td>Cet acteur a tenté une bousculade.</td></tr>
+<tr><td><code>shove_moved_target(t, acteur)</code></td><td><code>Bool</code></td><td>La bousculade de cet acteur a déplacé sa cible.</td></tr>
+<tr><td><code>shove_wall_damage(t, acteur)</code></td><td><code>Number</code></td><td>Dégâts de collision infligés par la bousculade. Ces dégâts figurent déjà dans <code>damage_dealt</code>.</td></tr>
+<tr><td><code>entered_mud(t, acteur)</code></td><td><code>Bool</code></td><td>Cet acteur est passé d’une case hors boue à une case de boue, y compris à la suite d’une bousculade.</td></tr>
+<tr><td><code>exited_mud(t, acteur)</code></td><td><code>Bool</code></td><td>Cet acteur est passé de la boue à une case hors boue.</td></tr>
+<tr><td><code>feed_started(t, acteur)</code></td><td><code>Bool</code></td><td>Cet acteur a commencé à se nourrir.</td></tr>
+<tr><td><code>feed_interrupted(t, acteur)</code></td><td><code>Bool</code></td><td>La nutrition de cet acteur a été interrompue.
+Passez la cible de l’interruption. Pour récompenser une interruption causée par son agent, combinez par exemple avec <code>t.action.actor == SELF</code>.</td></tr>
+<tr><td><code>feed_completed(t, acteur)</code></td><td><code>Bool</code></td><td>La nutrition de cet acteur a abouti à l’attribution d’un point de carcasse.</td></tr>
+<tr><td><code>rest_started(t, acteur)</code></td><td><code>Bool</code></td><td>Cet acteur a commencé un repos.</td></tr>
+<tr><td><code>rest_completed(t, acteur)</code></td><td><code>Bool</code></td><td>Le moteur a produit un effet de restauration d’endurance pour cet acteur.</td></tr>
+<tr><td><code>carcass_points_gained(t, acteur)</code></td><td><code>Number</code></td><td>Points de carcasse obtenus sur la transition.</td></tr>
+<tr><td><code>ended_by_ko(t)</code></td><td><code>Bool</code></td><td>Le combat s’est terminé par K.-O. sur cette transition.</td></tr>
+<tr><td><code>ended_by_carcass_score(t)</code></td><td><code>Bool</code></td><td>Le combat s’est terminé par score de carcasse sur cette transition.</td></tr>
+<tr><td><code>ended_by_round_limit(t)</code></td><td><code>Bool</code></td><td>Le combat s’est terminé à la limite des manches sur cette transition.</td></tr>
+<tr><td><code>terminal_score(t, victoire: Number, défaite: Number, nul: Number)</code></td><td><code>Number</code></td><td>Renvoie le coefficient correspondant à <code>WIN</code>, <code>LOSS</code> ou <code>DRAW</code>. Renvoie zéro pour <code>ONGOING</code>.</td></tr>
+</tbody>
+</table>
+<p><code>path_steps</code> et <code>movement_cost</code> utilisent la géométrie statique. Ils ignorent la présence
+des autres raptors et les PM actuellement disponibles. Ils lèvent <code>REWARD_RUNTIME_MAP</code> si une position
+est sur un mur ou si aucun chemin ne relie les positions. Utilisez <code>is_legal</code> pour interroger la légalité d’une action donnée.</p>
+
+<h3>Exemples complets</h3>
+<p>Récompense de référence de la bêta. Les victoires, les points de carcasse obtenus et les dégâts infligés
+sont récompensés. Les pertes, les points adverses et les dégâts reçus sont pénalisés.</p>
+<pre><code data-reward-example>fn reward(t: Transition) -&gt; Number {
+    return terminal_score(t, 1.0, -1.0, 0.0)
+         + 0.10 * carcass_points_gained(t, SELF)
+         - 0.10 * carcass_points_gained(t, OPPONENT)
+         + 0.05 * damage_dealt(t, SELF)
+         - 0.05 * damage_dealt(t, OPPONENT);
+}</code></pre>
+<p>Variante qui récompense uniquement les interruptions de nutrition effectivement causées par l’agent
+et les points obtenus. Récompenser le début d’une action à chaque occurrence peut favoriser sa répétition
+au détriment du résultat du combat.</p>
+<pre><code data-reward-example>fn nutrition_interrupt(t: Transition) -&gt; Bool {
+    return t.action.actor == SELF &amp;&amp; feed_interrupted(t, OPPONENT);
+}
+
+fn reward(t: Transition) -&gt; Number {
+    let base: Number = terminal_score(t, 1.0, -1.0, 0.0)
+                     + 0.10 * carcass_points_gained(t, SELF);
+    if nutrition_interrupt(t) {
+        return base + 0.04;
+    }
+    return base;
+}</code></pre>
+
+<h4>Ajuster une récompense locale</h4>
+<pre><code data-reward-example>fn reward(t: Transition) -&gt; Number {
+    var score: Number = terminal_score(t, 1, -1, 0);
+    if feed_interrupted(t, OPPONENT) {
+        score = score + 0.04;
+    }
+    return score;
+}</code></pre>
+
+<h3>Compilation, limites et diagnostics</h3>
+<h4>Vérifier un programme dans l’éditeur</h4>
+<ol>
+<li>Dans <strong>Mes agents → Entraînement</strong>, ouvrez <strong>Programme de récompense</strong>, ou générez un brouillon avec <strong>Composer une récompense simple</strong>.</li>
+<li>Cliquez sur <strong>Vérifier la syntaxe</strong> pour contrôler la syntaxe et les types du brouillon. Le programme sélectionné pour l’entraînement reste inchangé.</li>
+<li>Cliquez sur <strong>Appliquer le programme</strong> pour vérifier puis utiliser le brouillon dans le formulaire. En cas d’erreur, l’éditeur reste ouvert, le brouillon est conservé et l’application est bloquée. Les avertissements laissent le programme applicable.</li>
+</ol>
+<p>Le code se colore pendant la frappe. Après vérification, l’éditeur souligne l’endroit signalé par le compilateur et affiche le code, la ligne, la colonne et la cause. Par exemple, <code>REWARD_PARSE_SYNTAX at 3:1: expected ';'</code> indique qu’un point-virgule est attendu. Si le soulignement se trouve sous une accolade fermante, vérifiez l’instruction de la ligne précédente.</p>
+<p>La vérification compile le programme sans l’exécuter sur un combat. Une division par zéro qui dépend de la partie peut donc n’apparaître que pendant l’entraînement.</p>
+<h4>Limites et codes</h4>
+<p>Le moteur compile le programme en instructions pour une
+machine virtuelle bornée, avec une optimisation de la récompense de référence. Le cache est identifié par
+SHA-256 de la version du langage, de la version du catalogue et du source canonique. Les commentaires et
+les espaces inutiles ne changent pas cette identité.</p>
+<table>
+<thead><tr><th scope="col">Limite</th><th scope="col">Valeur</th></tr></thead>
+<tbody>
+<tr><td>Taille du programme UTF-8</td><td>32 Kio</td></tr>
+<tr><td>Nombre de fonctions</td><td>64</td></tr>
+<tr><td>Nœuds dans l’arbre syntaxique</td><td>2 048</td></tr>
+<tr><td>Profondeur d’analyse des expressions</td><td>64</td></tr>
+<tr><td>Profondeur des appels à partir de <code>reward</code></td><td>32</td></tr>
+<tr><td>Instructions de la machine virtuelle par transition</td><td>10 000</td></tr>
+<tr><td>Valeur absolue du résultat par transition</td><td>1 000 000, borne incluse</td></tr>
+</tbody>
+</table>
+<ul>
+<li><code>REWARD_PARSE_LEX</code>, <code>REWARD_PARSE_SYNTAX</code> et <code>REWARD_PARSE_LIMIT</code> signalent
+un caractère ou nombre invalide, une erreur de grammaire ou une limite du parseur. Le diagnostic donne la ligne et la colonne.</li>
+<li><code>REWARD_TYPE_ENTRYPOINT</code>, <code>REWARD_TYPE_FUNCTION</code>, <code>REWARD_TYPE_CYCLE</code> et
+<code>REWARD_TYPE_LIMIT</code> concernent la fonction d’entrée, les noms en double, la récursion et la profondeur des appels.</li>
+<li><code>REWARD_TYPE_NAME</code>, <code>REWARD_TYPE_FIELD</code>, <code>REWARD_TYPE_OPERATOR</code>,
+<code>REWARD_TYPE_CALL</code>, <code>REWARD_TYPE_IF</code>, <code>REWARD_TYPE_LET</code>, <code>REWARD_TYPE_VAR</code>,
+<code>REWARD_TYPE_ASSIGN</code> et <code>REWARD_TYPE_RETURN</code> concernent les noms, champs, opérateurs,
+signatures, conditions, déclarations, affectations et retours.</li>
+<li>Le compilateur actuel signale les fonctions inaccessibles depuis <code>reward</code> comme avertissements.
+La spécification mentionne aussi les branches mortes et la récompense toujours nulle, qui ne produisent
+pas de diagnostic dans l’implémentation actuelle.</li>
+<li>À l’exécution, la division par zéro, une valeur non finie, une récompense hors limite ou un budget
+d’instructions dépassé provoquent respectivement <code>REWARD_RUNTIME_DIVISION</code>,
+<code>REWARD_RUNTIME_NONFINITE</code>, <code>REWARD_RUNTIME_RANGE</code> ou <code>REWARD_RUNTIME_LIMIT</code>.
+<code>REWARD_RUNTIME_FIELD</code> et <code>REWARD_RUNTIME_MAP</code> concernent les champs et la carte.
+Les codes <code>REWARD_RUNTIME_TYPE</code>, <code>REWARD_RUNTIME_BUILTIN</code>,
+<code>REWARD_RUNTIME_BYTECODE</code> et <code>REWARD_RUNTIME_RETURN</code> signalent des incohérences d’exécution.</li>
+</ul>
+<p>Une erreur d’exécution arrête l’entraînement courant avec un diagnostic. L’unité interrompue n’est pas
+facturée. La récompense n’est pas plafonnée silencieusement. Pour plafonner explicitement une composante,
+utilisez <code>clamp</code> dans le programme.</p>
+
+<p>Références du projet : spécification RL, section 10 « Reward DSL », règles fonctionnelles de Duel de raptors
+et implémentation du compilateur, de la machine virtuelle et de la transition publique.</p>
+</details>

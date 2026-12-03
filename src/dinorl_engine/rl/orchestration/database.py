@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 import time
 import uuid
@@ -435,18 +436,23 @@ class OrchestrationStore:
 
     def reward_failure(self, job_id: str, code: str) -> None:
         """Fail an invalid reward unit and release only its unconsumed reservation."""
-        if code not in {
-            "REWARD_RUNTIME_DIVISION",
-            "REWARD_RUNTIME_NONFINITE",
-            "REWARD_RUNTIME_TYPE",
-            "REWARD_RUNTIME_LIMIT",
-            "REWARD_RUNTIME_RANGE",
-            "REWARD_RUNTIME_RETURN",
-            "REWARD_RUNTIME_FIELD",
-            "REWARD_RUNTIME_BUILTIN",
-            "REWARD_RUNTIME_BYTECODE",
-            "REWARD_RUNTIME_MAP",
-        }:
+        if (
+            code
+            not in {
+                "REWARD_RUNTIME_DIVISION",
+                "REWARD_RUNTIME_NONFINITE",
+                "REWARD_RUNTIME_TYPE",
+                "REWARD_RUNTIME_LIMIT",
+                "REWARD_RUNTIME_RANGE",
+                "REWARD_RUNTIME_RETURN",
+                "REWARD_RUNTIME_FIELD",
+                "REWARD_RUNTIME_BUILTIN",
+                "REWARD_RUNTIME_BYTECODE",
+                "REWARD_RUNTIME_MAP",
+            }
+            and re.fullmatch(r"DECISION_RUNTIME_BOT:botv-[0-9a-f]{32}:[A-Z0-9_]{1,48}", code)
+            is None
+        ):
             code = "REWARD_RUNTIME_ERROR"
         with self._session() as connection:
             connection.execute("BEGIN IMMEDIATE")

@@ -1,0 +1,31 @@
+{
+  "format": "training-opponent-pool-v1",
+  "id": "training-reference-v1",
+  "name": "Pool officiel",
+  "members": [
+    {
+      "id": "bot-reference-agressif",
+      "name": "Agressif",
+      "version_id": "botv-d6fadeb2bcdf4ab3a9c9f5b172a9b4ee",
+      "source": "fn choose(s: Decision) -> ActionKind {\n    if is_legal(s, BITE) { return BITE; }\n\tif s.self.endurance <= 1 {return REST;}\n    return step_towards(s, s.opponent.position);\n    return END_TURN;\n}",
+      "sha256": "9c1c13b3dde97ec62299b74c8cd3607200ff2ca6c065d8f9eb8871ccbc570ce0",
+      "language": "reward-dsl-choose-v1"
+    },
+    {
+      "id": "bot-reference-bouffeur",
+      "name": "Bouffeur",
+      "version_id": "botv-0e8ad40113c1426086e590a60f95455f",
+      "source": "fn choose(s: Decision) -> ActionKind {\n    if is_legal(s, FEED) { return FEED; }\n\treturn step_towards(s, s.carcasses.carcass_center.position);\n    return END_TURN;\n}",
+      "sha256": "c3dd0f29fdef682fcfc5df3e45e4e08c2e41666f2a24b3885593d22bfaf896a4",
+      "language": "reward-dsl-choose-v1"
+    },
+    {
+      "id": "bot-reference-prudent",
+      "name": "Prudent",
+      "version_id": "botv-2e7ad996b6664493a3d3b314687da8e0",
+      "source": "fn safest_carcass(s: Decision) -> Position {\n\tvar safest: Position = s.carcasses.carcass_center.position;\n\tif s.carcasses.carcass_left_a.available && \n\ts.opponent.position != s.carcasses.carcass_left_a.position &&\n\tmovement_cost(s.opponent.position, s.carcasses.carcass_left_a.position) >\n\tmovement_cost(s.opponent.position, safest) {safest = s.carcasses.carcass_left_a.position;}\n\tif s.carcasses.carcass_left_b.available && \n\ts.opponent.position != s.carcasses.carcass_left_b.position &&\n\tmovement_cost(s.opponent.position, s.carcasses.carcass_left_b.position) >\n\tmovement_cost(s.opponent.position, safest) {safest = s.carcasses.carcass_left_b.position;}\n\treturn safest;\n}\n\nfn choose(s: Decision) -> ActionKind {\n    if is_legal(s, FEED) { return FEED; }\n\treturn step_towards(s, safest_carcass(s));\n    return END_TURN;\n}",
+      "sha256": "4186acd5b8c76b17e22b0ef77094a5ee1fd25637d3c044d29ca3552c44352cb8",
+      "language": "reward-dsl-choose-v1"
+    }
+  ]
+}

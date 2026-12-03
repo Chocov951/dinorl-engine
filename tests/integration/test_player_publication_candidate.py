@@ -1,5 +1,6 @@
 """Owner and checkpoint provenance for publication, with no real games or PPO."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,11 +12,15 @@ from dinorl_engine.standalone.checkpoint_evaluations import (
     begin_checkpoint_evaluation,
     finish_checkpoint_evaluation,
 )
-from dinorl_engine.standalone.publication import PublicationConflict, publication_candidate
+from dinorl_engine.standalone.publication import (
+    PublicationConflict,
+    publication_candidate,
+    request_publication_evaluation,
+)
 from dinorl_engine.standalone.training_requests import TrainingRequests
 
 
-def report() -> dict[str, object]:
+def report(random_wins: int = 400) -> dict[str, object]:
     opponents = {}
     for name, games in (
         ("random-legal-v1", 400),
@@ -23,12 +28,19 @@ def report() -> dict[str, object]:
         ("prudent-v1", 4),
         ("opportunist-v1", 4),
     ):
-        opponents[name] = {"wins": games, "draws": 0, "losses": 0, "games": games, "score": 1.0}
+        wins = random_wins if name == "random-legal-v1" else games
+        opponents[name] = {
+            "wins": wins,
+            "draws": 0,
+            "losses": games - wins,
+            "games": games,
+            "score": wins / games,
+        }
     return {
         "suite": "deterministic",
         "games": 412,
         "opponents": opponents,
-        "scores": {key: 1.0 for key in opponents},
+        "scores": {name: result["score"] for name, result in opponents.items()},
     }
 
 
@@ -78,11 +90,6 @@ def test_candidate_binds_both_reports_to_owned_billed_checkpoints(
             return True
 
     monkeypatch.setattr("dinorl_engine.standalone.publication.PPORecoveryBridge", FakeBridge)
-    for unit, digest in ((0, config.starter_weights_sha256), (5, "b" * 64)):
-        begin_checkpoint_evaluation(path, run_id=str(run), unit=unit, checkpoint_sha256=digest)
-        finish_checkpoint_evaluation(
-            path, run_id=str(run), unit=unit, checkpoint_sha256=digest, evaluation=report()
-        )
     args = dict(
         requests=requests,
         scheduler=scheduler,
@@ -91,6 +98,26 @@ def test_candidate_binds_both_reports_to_owned_billed_checkpoints(
         run_id=str(run),
         unit=5,
     )
+    assert publication_candidate(owner="alice", **args)["status"] == "not_evaluated"
+    for unit, digest in ((0, config.starter_weights_sha256), (5, "b" * 64)):
+        begin_checkpoint_evaluation(path, run_id=str(run), unit=unit, checkpoint_sha256=digest)
+        finish_checkpoint_evaluation(
+            path,
+            run_id=str(run),
+            unit=unit,
+            checkpoint_sha256=digest,
+            evaluation=report(random_wins=359 if unit == 5 else 360),
+        )
+        if unit == 0:
+            assert publication_candidate(owner="alice", **args)["status"] == "not_evaluated"
+    assert publication_candidate(owner="alice", **args)["status"] == "not_eligible"
+    with pytest.raises(PublicationConflict, match="no consecutive passing diagnostics"):
+        request_publication_evaluation(owner="alice", **args)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE player_checkpoint_evaluations SET report_json=? WHERE run_id=? AND unit=5",
+            (json.dumps(report(random_wins=360)), run),
+        )
     candidate = publication_candidate(owner="alice", **args)
     assert candidate["status"] == "candidate" and candidate["checkpoint_sha256"] == "b" * 64
     from dinorl_engine.rl.training.provenance import capture_runtime_provenance

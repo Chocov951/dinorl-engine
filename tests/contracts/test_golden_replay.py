@@ -7,6 +7,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from dinorl_engine.core.constants import LEGACY_RULES_VERSION, RULES_VERSION
 from dinorl_engine.match.replay import canonical_replay_json, replay_sha256
 from dinorl_engine.match.runner import MatchOutcome, run_match
 
@@ -19,13 +20,16 @@ def _fixture() -> dict[str, Any]:
         return json.load(fixture_file)
 
 
-def _run(configuration: dict[str, Any]) -> MatchOutcome:
+def _run(
+    configuration: dict[str, Any], *, rules_version: str = LEGACY_RULES_VERSION
+) -> MatchOutcome:
     return run_match(
         map_id=configuration["map_id"],
         seed=configuration["seed"],
         controller_a_id=configuration["controllers"]["A"],
         controller_b_id=configuration["controllers"]["B"],
         include_replay=True,
+        rules_version=rules_version,
     )
 
 
@@ -55,3 +59,11 @@ def test_golden_hash_detects_a_rules_trace_mutation() -> None:
     first_action["cost"]["movement"] += 1
 
     assert replay_sha256(mutated) != configuration["replay_sha256"]
+
+
+def test_current_replay_declares_the_new_rules_version() -> None:
+    outcome = _run(_fixture(), rules_version=RULES_VERSION)
+    assert outcome.replay is not None
+    assert outcome.replay["rules_version"] == "1.1.0"
+    with (ROOT / "schemas" / "replay-v1.schema.json").open(encoding="utf-8") as schema_file:
+        Draft202012Validator(json.load(schema_file)).validate(outcome.replay)

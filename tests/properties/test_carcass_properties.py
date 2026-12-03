@@ -73,7 +73,7 @@ def test_interruption_never_awards_a_point(
 
     assert consumer.carcass_score == initial_score
     assert consumer.consumption_pending is None
-    assert consumer.endurance == 3
+    assert consumer.endurance == 4
     if carcass_id == "carcass_center":
         assert state.central_carcass.status == "active"
     else:

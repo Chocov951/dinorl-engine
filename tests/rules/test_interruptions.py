@@ -39,7 +39,7 @@ def test_bite_and_shove_cancel_point_without_refunding_feed(
 
     assert consumer.consumption_pending is None
     assert consumer.carcass_score == 0
-    assert consumer.endurance == 3
+    assert consumer.endurance == 4
     assert "consumption_interrupted" in [effect.type for effect in transition.effects]
     if carcass_id == "carcass_center":
         assert env.state.central_carcass.status == "active"
@@ -51,7 +51,7 @@ def test_bite_and_shove_cancel_point_without_refunding_feed(
     env.step(Action.END_TURN)
     assert env.state.active_actor is Actor.A
     assert consumer.carcass_score == 0
-    assert consumer.endurance == 3
+    assert consumer.endurance == 4
 
 
 @pytest.mark.parametrize("opponent_action", [Action.END_TURN, Action.REST])
@@ -65,7 +65,7 @@ def test_non_attack_action_does_not_interrupt_consumption(opponent_action: Actio
     assert "consumption_interrupted" not in [effect.type for effect in transition.effects]
     assert env.state.active_actor is Actor.A
     assert consumer.carcass_score == 1
-    assert consumer.endurance == 3
+    assert consumer.endurance == 4
 
 
 def test_opponent_movement_does_not_interrupt_consumption() -> None:

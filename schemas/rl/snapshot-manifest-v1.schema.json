@@ -42,7 +42,7 @@
       "required": ["engine_version", "rules_version", "map_id", "action_version", "observation_version", "engine_sha256", "rules_sha256", "map_sha256", "action_sha256", "observation_sha256"],
       "properties": {
         "engine_version": {"const": "0.1.0"},
-        "rules_version": {"const": "1.0.0"},
+        "rules_version": {"enum": ["1.0.0", "1.1.0"]},
         "map_id": {"const": "arena_mvp_v1"},
         "action_version": {"const": "1.0.0"},
         "observation_version": {"const": "rl-observation-v1"},

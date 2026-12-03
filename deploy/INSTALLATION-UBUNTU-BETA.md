@@ -359,6 +359,10 @@ fi
 Si la tâche de récupération tournait déjà, attends qu'elle se termine.
 `pgrep -af 'dinorl_engine[.]standalone[.]jobs'` permet de le vérifier.
 
+Pour la première mise à jour qui ajoute les bots programmables, suis aussi
+les étapes de [migration des checkpoints joueurs](BOTS-ENTRAINEMENT-DEPLOIEMENT.md).
+Elles commencent avant l’arrêt de la version en service.
+
 ```bash
 sudo tar -czf "$backup/state.tar.gz" -C / var/lib/dinorl etc/dinorl \
   etc/caddy/Caddyfile etc/systemd/system/dinorl-web.service \

@@ -112,5 +112,7 @@ def test_published_snapshot_private_match_is_owned_and_queued(
         process_one(requests, scheduler, root=root, config=S6Config.load(config_path)) == match_id
     )
     assert calls[0]["snapshot_id"] == snapshot_id
-    assert client.get(f"/api/matches/{match_id}").status_code == 200
+    replay = client.get(f"/api/matches/{match_id}").json
+    assert replay["participants"]["A"]["name"] == agent["name"]
+    assert replay["participants"]["B"] == {"name": "random-legal-v1"}
     assert client.get("/api/private-matches").json[0]["snapshot_id"] == snapshot_id

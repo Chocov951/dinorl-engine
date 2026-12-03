@@ -254,6 +254,7 @@ def process_publication_evaluation(
     evaluate: Callable[[Path, int, int], Mapping[str, object]],
 ) -> str | None:
     """Execute one queued evaluation under the worker lock, retrying failures at most thrice."""
+    from dinorl_engine.rl.artifacts.snapshots import _canonical_json_bytes
     from dinorl_engine.rl.orchestration.player_worker import exclusive_worker
     from dinorl_engine.rl.training.provenance import provenance_sha256
 
@@ -344,11 +345,38 @@ def process_publication_evaluation(
             )
             with sqlite3.connect(requests.path) as db:
                 db.execute("BEGIN IMMEDIATE")
-                db.execute(
+                updated = db.execute(
                     "UPDATE player_publication_evaluations SET status='completed',report_json=? "
                     "WHERE run_id=? AND unit=? AND status='pending' AND candidate_json=?",
                     (report, run_id, unit, frozen),
                 )
+                if updated.rowcount == 1 and gate["status"] == "eligible":
+                    created_at = (
+                        datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+                    )
+                    report_hash = hashlib.sha256(
+                        _canonical_json_bytes(json.loads(report))
+                    ).hexdigest()
+                    db.execute(
+                        "INSERT INTO player_snapshot_requests "
+                        "(snapshot_id,owner,request_key,run_id,unit,"
+                        "evaluation_sha256,created_at,status) "
+                        "SELECT ?,?,?,?,?,?,?,'pending' WHERE NOT EXISTS ("
+                        "SELECT 1 FROM player_snapshot_requests "
+                        "WHERE owner=? AND run_id=? AND unit=?)",
+                        (
+                            "snapshot-" + uuid.uuid4().hex,
+                            owner,
+                            f"evaluation:{run_id}:{unit}",
+                            run_id,
+                            unit,
+                            report_hash,
+                            created_at,
+                            owner,
+                            run_id,
+                            unit,
+                        ),
+                    )
         except Exception:
             with sqlite3.connect(requests.path) as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -423,59 +451,6 @@ def _verified_player_report(
     ):
         raise PublicationConflict("publication evidence provenance differs")
     return report, hashlib.sha256(_canonical_json_bytes(report)).hexdigest()
-
-
-def request_snapshot(
-    *,
-    requests: TrainingRequests,
-    scheduler: OrchestrationStore,
-    root: Path,
-    config: S6Config,
-    owner: str,
-    run_id: str,
-    unit: int,
-    key: str,
-) -> str:
-    """Explicitly queue a new immutable snapshot using an idempotency key."""
-    if not isinstance(key, str) or not 0 < len(key) <= 128:
-        raise PublicationConflict("invalid request key")
-    _, report_hash = _verified_player_report(
-        requests=requests,
-        scheduler=scheduler,
-        root=root,
-        config=config,
-        owner=owner,
-        run_id=run_id,
-        unit=unit,
-    )
-    with sqlite3.connect(requests.path) as db:
-        db.execute("BEGIN IMMEDIATE")
-        existing = db.execute(
-            "SELECT snapshot_id,run_id,unit,evaluation_sha256 FROM player_snapshot_requests "
-            "WHERE owner=? AND request_key=?",
-            (owner, key),
-        ).fetchone()
-        if existing is not None:
-            if existing[1:] != (run_id, unit, report_hash):
-                raise PublicationConflict("snapshot request key differs")
-            return str(existing[0])
-        if (
-            db.execute(
-                "SELECT 1 FROM player_snapshot_requests WHERE owner=? AND status='pending'",
-                (owner,),
-            ).fetchone()
-            is not None
-        ):
-            raise PublicationConflict("another snapshot is pending")
-        snapshot_id = "snapshot-" + uuid.uuid4().hex
-        created_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
-        db.execute(
-            "INSERT INTO player_snapshot_requests "
-            "(snapshot_id,owner,request_key,run_id,unit,evaluation_sha256,created_at,status) "
-            "VALUES (?,?,?,?,?,?,?,'pending')",
-            (snapshot_id, owner, key, run_id, unit, report_hash, created_at),
-        )
-    return snapshot_id
 
 
 def process_snapshot_request(

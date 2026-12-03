@@ -6,7 +6,7 @@ import copy
 import hashlib
 from collections.abc import Callable
 from random import Random
-from typing import Final, Protocol, cast
+from typing import Final, Protocol
 
 import gymnasium as gym
 import numpy as np
@@ -32,6 +32,7 @@ from dinorl_engine.rl.env.observation import (
     Observation,
     build_observation,
 )
+from dinorl_engine.rl.rewards.decision_controller import DecisionController
 from dinorl_engine.rl.rewards.reference import reference_reward
 from dinorl_engine.rl.rewards.runtime import CompiledReward
 from dinorl_engine.rl.rewards.transition import public_reward_transition
@@ -114,6 +115,7 @@ class DinoRLSingleAgentEnv(gym.Env[Observation, int]):
         self._opponent_id: str | None = None
         self._opponent: Controller | None = None
         self._opponent_selection_seed: int | None = None
+        self._opponent_counts: dict[str, dict[str, int]] | None = None
         self._training_opponent_pool = training_opponent_pool
         self._learner_transitions = 0
         self._engine_actions = 0
@@ -271,7 +273,7 @@ class DinoRLSingleAgentEnv(gym.Env[Observation, int]):
         )
         self._engine.reset(first_actor=self._first_actor)
         if self._training_opponent_pool is None:
-            self._opponent = create_scripted_controller(cast(ControllerId, self._opponent_id))
+            self._opponent = create_scripted_controller(self._opponent_id)
         else:
             if opponent_override is not None:
                 raise ValueError(
@@ -291,6 +293,7 @@ class DinoRLSingleAgentEnv(gym.Env[Observation, int]):
             else None
         )
         self._resource_generations = {}
+        self._count_opponent("episodes")
         self._play_opponent_turn(collect_reward=False)
         return self._observation(), self._info()
 
@@ -508,7 +511,7 @@ class DinoRLSingleAgentEnv(gym.Env[Observation, int]):
         if standard_format:
             if opponent_id not in SCRIPTED_CONTROLLER_IDS:
                 raise ValueError("single-agent recovery opponent is invalid")
-            self._opponent = create_scripted_controller(cast(ControllerId, opponent_id))
+            self._opponent = create_scripted_controller(opponent_id)
             self._opponent_selection_seed = None
         else:
             selection_seed = recovery["opponent_selection_seed"]
@@ -583,15 +586,30 @@ class DinoRLSingleAgentEnv(gym.Env[Observation, int]):
             return reward
         return reference_reward(transition, learner_actor=self._learner(), result=result)
 
+    def begin_opponent_diagnostics(self) -> None:
+        self._opponent_counts = {}
+
+    def opponent_diagnostics(self) -> dict[str, dict[str, int]]:
+        return copy.deepcopy(self._opponent_counts or {})
+
+    def _count_opponent(self, key: str) -> None:
+        if self._opponent_counts is not None and self._opponent_id is not None:
+            counters = self._opponent_counts.setdefault(
+                self._opponent_id, {"episodes": 0, "fallbacks": 0}
+            )
+            counters[key] += 1
+
     def _play_opponent_turn(self, *, collect_reward: bool) -> float:
         """Auto-play until learner control returns, optionally accumulating reward."""
 
         reward = 0.0
         while not self.engine.is_terminal and self.engine.state.active_actor is not self._learner():
             legal_actions = self.engine.legal_actions()
-            action = self._opponent_controller().choose_action(
-                self.engine.snapshot_public(), legal_actions
-            )
+            controller = self._opponent_controller()
+            previous = controller.fallbacks if isinstance(controller, DecisionController) else 0
+            action = controller.choose_action(self.engine.snapshot_public(), legal_actions)
+            if isinstance(controller, DecisionController) and controller.fallbacks > previous:
+                self._count_opponent("fallbacks")
             if not isinstance(action, Action) or not legal_actions[action]:
                 raise RuntimeError("opponent controller selected an illegal action")
             transition, before, legal_actions = self._apply_engine_action(action)

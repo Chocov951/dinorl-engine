@@ -5,12 +5,15 @@ import re
 import sqlite3
 import uuid
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from dinorl_engine.rl.orchestration.database import OrchestrationStore
+from dinorl_engine.rl.training.opponent_pool import FrozenOpponentPool
 from dinorl_engine.rl.training.player_config import PlayerTrainingConfig
+from dinorl_engine.standalone.training_bots import TrainingBotRegistry, training_reference_pool
 
 
 class RequestConflict(RuntimeError):
@@ -82,6 +85,7 @@ class TrainingRequests:
                 ("runtime_provenance_json", "TEXT"),
                 ("runtime_provenance_sha256", "TEXT"),
                 ("runtime_lineage_verified", "INTEGER NOT NULL DEFAULT 0"),
+                ("pool_selection", "TEXT"),
             ):
                 if name not in columns:
                     connection.execute(
@@ -126,11 +130,6 @@ class TrainingRequests:
                 "created_at TEXT NOT NULL, status TEXT NOT NULL "
                 "CHECK(status IN ('pending','completed','failed')), "
                 "attempts INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,request_key))"
-            )
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS player_checkpoint_pins ("
-                "run_id TEXT NOT NULL, unit INTEGER NOT NULL, owner TEXT NOT NULL, "
-                "checkpoint_sha256 TEXT NOT NULL, PRIMARY KEY(run_id,unit))"
             )
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS player_best_checkpoints ("
@@ -252,6 +251,8 @@ class TrainingRequests:
         parent_unit: int | None = None,
         parent_sha256: str | None = None,
         player_config: PlayerTrainingConfig | None = None,
+        pool_selection: str | None = None,
+        parent_runtime_recorded: bool | None = None,
     ) -> dict[str, object]:
         if (
             not owner
@@ -265,6 +266,16 @@ class TrainingRequests:
             or not isinstance(config_sha256, str)
             or re.fullmatch(r"[0-9a-f]{64}", config_sha256) is None
             or (player_config is not None and not isinstance(player_config, PlayerTrainingConfig))
+            or (
+                pool_selection is not None
+                and (
+                    not isinstance(pool_selection, str)
+                    or player_config is None
+                    or player_config.opponent_pool is not None
+                    or player_config.self_play
+                    or (pool_selection == "parent" and parent_run_id is None)
+                )
+            )
             or (parent_run_id is None and (parent_unit is not None or parent_sha256 is not None))
             or (
                 parent_run_id is not None
@@ -284,12 +295,23 @@ class TrainingRequests:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
                 "SELECT run_id,agent_id,seed,units,config_sha256,parent_run_id,parent_unit,"
-                "parent_sha256,player_config_sha256 FROM player_training_requests "
+                "parent_sha256,player_config_sha256,pool_selection,player_config_json "
+                "FROM player_training_requests "
                 "WHERE owner=? AND request_key=?",
                 (owner, key),
             ).fetchone()
             if existing is not None:
-                if existing[1:] != (
+                retry_hash = None if player_config is None else player_config.sha256
+                if pool_selection is not None and player_config is not None:
+                    saved = load_player_config(existing[10], existing[8])
+                    if saved is not None:
+                        retry_config = replace(
+                            player_config,
+                            opponent_pool=saved.opponent_pool,
+                            self_play=saved.self_play,
+                        )
+                        retry_hash = retry_config.sha256
+                if existing[1:10] != (
                     agent_id,
                     seed,
                     units,
@@ -297,7 +319,8 @@ class TrainingRequests:
                     parent_run_id,
                     parent_unit,
                     parent_sha256,
-                    None if player_config is None else player_config.sha256,
+                    retry_hash,
+                    pool_selection,
                 ):
                     raise RequestConflict("idempotency key conflicts")
                 return {"run_id": existing[0], "agent_id": agent_id, "seed": seed, "units": units}
@@ -337,7 +360,7 @@ class TrainingRequests:
                 parent = connection.execute(
                     "SELECT seed,config_sha256,settled_units,COALESCE(parent_unit,0),"
                     "player_config_sha256,runtime_provenance_sha256,runtime_lineage_verified,"
-                    "runtime_provenance_json "
+                    "runtime_provenance_json,player_config_json "
                     "FROM player_training_requests WHERE run_id=? AND owner=? AND agent_id=?",
                     (parent_run_id, owner, agent_id),
                 ).fetchone()
@@ -353,14 +376,17 @@ class TrainingRequests:
             from dinorl_engine.rl.training.provenance import (
                 capture_runtime_provenance,
                 provenance_sha256,
+                trusted_previous_runtime,
             )
 
             runtime = capture_runtime_provenance()
             runtime_hash = provenance_sha256(runtime)
+            historical_parent = False
             if parent_run_id is not None:
                 try:
                     if parent[5] is None and parent[7] is None and parent[6] == 0:
-                        pass
+                        if pool_selection is not None:
+                            raise RequestConflict("parent runtime provenance invalid")
                     else:
                         parent_runtime = json.loads(parent[7])
                         if (
@@ -377,19 +403,42 @@ class TrainingRequests:
                             else runtime
                         )
                         if parent[5] != provenance_sha256(current_parent):
-                            raise RequestConflict("parent runtime differs from the current runtime")
+                            historical_parent = (
+                                player_config is not None
+                                and trusted_previous_runtime(parent_runtime, runtime)
+                            )
+                            if not historical_parent:
+                                raise RequestConflict(
+                                    "parent runtime differs from the current runtime"
+                                )
+                            if parent_runtime_recorded is False:
+                                raise RequestConflict("parent runtime provenance invalid")
                 except (TypeError, ValueError) as error:
                     raise RequestConflict("parent runtime provenance invalid") from error
+            if pool_selection is not None and player_config is not None:
+                pool = None
+                self_play = pool_selection == "self-play"
+                if pool_selection == "parent":
+                    parent_settings = load_player_config(parent[8], parent[4])
+                    pool = None if parent_settings is None else parent_settings.opponent_pool
+                    self_play = parent_settings is not None and parent_settings.self_play
+                elif pool_selection == "official":
+                    pool = training_reference_pool()
+                elif not self_play:
+                    pool = FrozenOpponentPool.from_mapping(
+                        TrainingBotRegistry.freeze_in(connection, owner, pool_selection)
+                    )
+                player_config = replace(player_config, opponent_pool=pool, self_play=self_play)
             lineage_verified = parent_run_id is None or (
-                parent[5] == runtime_hash and parent[6] == 1
+                (parent[5] == runtime_hash or historical_parent) and parent[6] == 1
             )
             run_id = f"run-{uuid.uuid4().hex}"
             connection.execute(
                 "INSERT INTO player_training_requests "
                 "(run_id,owner,agent_id,seed,units,request_key,budget_day,status,config_sha256,"
                 "parent_run_id,parent_unit,parent_sha256,player_config_json,player_config_sha256,"
-                "runtime_provenance_json,runtime_provenance_sha256,runtime_lineage_verified) "
-                "VALUES (?,?,?,?,?,?,?,'pending_dispatch',?,?,?,?,?,?,?,?,?)",
+                "runtime_provenance_json,runtime_provenance_sha256,runtime_lineage_verified,"
+                "pool_selection) VALUES (?,?,?,?,?,?,?,'pending_dispatch',?,?,?,?,?,?,?,?,?,?)",
                 (
                     run_id,
                     owner,
@@ -415,6 +464,7 @@ class TrainingRequests:
                     json.dumps(runtime, sort_keys=True, separators=(",", ":"), allow_nan=False),
                     runtime_hash,
                     int(lineage_verified),
+                    pool_selection,
                 ),
             )
         return {"run_id": run_id, "agent_id": agent_id, "seed": seed, "units": units}
@@ -617,6 +667,25 @@ def run_pending_training(
             )
             effective_child = player_config or PlayerTrainingConfig(config.reward_dsl, PPOConfig())
             transfer_kind = branch_transfer_kind(effective_parent, effective_child)
+            from dinorl_engine.rl.training.provenance import (
+                capture_runtime_provenance,
+                trusted_previous_runtime,
+            )
+
+            old_runtime = requests.runtime_provenance(row[0])
+            historical = False
+            if old_runtime is not None:
+                previous = {
+                    key: value for key, value in old_runtime.items() if key != "lineage_verified"
+                }
+                current = capture_runtime_provenance(
+                    legacy_v1=previous["format"] == "player-runtime-provenance-v1"
+                )
+                if previous != current:
+                    historical = trusted_previous_runtime(previous, current)
+                    if not historical:
+                        raise PlayerRuntimeMismatch("parent runtime provenance invalid")
+                    transfer_kind = "weights_only"
             parent = PPORecoveryBridge(
                 root / row[0],
                 run_id=row[0],
@@ -636,6 +705,7 @@ def run_pending_training(
                 transfer_kind=transfer_kind,
                 parent_config=effective_parent,
                 child_config=effective_child,
+                historical=historical,
             )
             baseline = result.recovery._read_record(result.units_path / f"unit-{row[1]}")
             if baseline is None or baseline.files.get("model.zip") != row[2]:
